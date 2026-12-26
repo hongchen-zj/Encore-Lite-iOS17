@@ -1,4 +1,4 @@
-﻿name: Build muse-memory daemon
+name: Build muse-memory daemon
 
 on:
   workflow_dispatch:
@@ -13,8 +13,10 @@ jobs:
           set -e
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 -O2 -Wall -Werror -o muse-memory shims/widget-memory/muse-memory.c
-          brew install ldid
-          ldid -S muse-memory
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64" -o "$HOME/.local/bin/ldid"
+          chmod +x "$HOME/.local/bin/ldid"
+          "$HOME/.local/bin/ldid" -S muse-memory
           file muse-memory
           xcrun size muse-memory
       - uses: actions/upload-artifact@v4

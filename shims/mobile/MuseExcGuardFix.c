@@ -1,4 +1,4 @@
-/*
+﻿/*
  * MuseExcGuardFix — 只注入 com.facebook.hatch。
  *
  * iOS 17.2.1 内核对 EXCEPTION_DEFAULT / EXCEPTION_STATE / EXCEPTION_STATE_IDENTITY
@@ -78,7 +78,7 @@ static kern_return_t my_task_set(mach_port_t task, exception_mask_t mask, mach_p
     char line[160];
     snprintf(line, sizeof(line), "task_set_exception_ports behavior=0x%x identity=%d", (unsigned)behavior, is_identity_protected(behavior));
     guard_log(line);
-    if (!is_identity_protected(behavior)) return KERN_SUCCESS;
+    if (!is_identity_protected(behavior)) return KERN_FAILURE;
     if (orig_task_set) return orig_task_set(task, mask, port, behavior, flavor);
     return KERN_SUCCESS;
 }
@@ -89,7 +89,7 @@ static kern_return_t my_thread_set(mach_port_t thread, exception_mask_t mask, ma
     char line[160];
     snprintf(line, sizeof(line), "thread_set_exception_ports behavior=0x%x identity=%d", (unsigned)behavior, is_identity_protected(behavior));
     guard_log(line);
-    if (!is_identity_protected(behavior)) return KERN_SUCCESS;
+    if (!is_identity_protected(behavior)) return KERN_FAILURE;
     if (orig_thread_set) return orig_thread_set(thread, mask, port, behavior, flavor);
     return KERN_SUCCESS;
 }

@@ -16,7 +16,7 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64" -o "$HOME/.local/bin/ldid"
           chmod +x "$HOME/.local/bin/ldid"
-          "$HOME/.local/bin/ldid" -S muse-memory
+          "$HOME/.local/bin/ldid" -S"$GITHUB_WORKSPACE/.github/muse-memory.ents" muse-memory
           file muse-memory
           xcrun size muse-memory
       - uses: actions/upload-artifact@v4

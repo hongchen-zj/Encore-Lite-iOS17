@@ -1,0 +1,23 @@
+name: Build muse-memory daemon
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and sign iOS arm64 daemon
+        run: |
+          set -e
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 -O2 -Wall -Werror -o muse-memory shims/widget-memory/muse-memory.c
+          brew install ldid
+          ldid -S muse-memory
+          file muse-memory
+          xcrun size muse-memory
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muse-memory
+          path: muse-memory

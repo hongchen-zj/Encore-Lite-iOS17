@@ -57,6 +57,7 @@ MOBILE_C = (
     'HookNotice.c',
     'MissingData.c',
     'MissingFunctions.c',
+    'MuseExcGuardFix.c',
     'NewerSystem.c',
     'SystemGesture.c',
 )

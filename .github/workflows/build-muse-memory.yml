@@ -1,11 +1,11 @@
-name: Build muse-memory daemon
+﻿name: Build muse-memory daemon
 
 on:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Build and sign iOS arm64 daemon

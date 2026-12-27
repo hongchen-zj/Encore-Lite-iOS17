@@ -1,5 +1,5 @@
 /*
- * MuseExcGuardFix — 只注入 com.facebook.hatch。
+ * MuseExcGuardFix — 注入所有被适配的 App（原来只对 Muse 的 HatchApp）。
  *
  * iOS 17.2.1 内核对 EXCEPTION_DEFAULT / EXCEPTION_STATE / EXCEPTION_STATE_IDENTITY
  * 的 task/thread_set_exception_ports 会以 EXC_GUARD(kGUARD_EXC_EXCEPTION_BEHAVIOR_ENFORCE)
@@ -111,10 +111,9 @@ __attribute__((constructor)) static void MuseExcGuardFix_init(void)
         base = strrchr(exe, '/');
         base = base ? base + 1 : exe;
     }
-    if (!(base && strcmp(base, "HatchApp") == 0) && strcmp(getprogname(), "HatchApp") != 0) {
-        return;     // 全局加载时只对 Muse 的 HatchApp 生效
-    }
-    guard_log("ctor: target HatchApp");
+    // Every adapted app: iOS 17.2 kills any program whose crash reporter asks for a Mach exception port the old way
+    // (EXC_GUARD). PR #82's ExceptionPorts17 does the same for all apps in the 17.2 libraries.
+    guard_log(base ? base : "unknown target");
     hook_fn hook = (hook_fn)dlsym(RTLD_DEFAULT, "MSHookFunction");
     if (!hook) {
         void *kit = dlopen("/usr/lib/libellekit.dylib", RTLD_LAZY);

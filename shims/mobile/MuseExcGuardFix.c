@@ -50,6 +50,7 @@ typedef void (*hook_fn)(void *, void *, void **);
 
 static set_ports_fn orig_task_set;
 static set_ports_fn orig_thread_set;
+static int succeed_for_hatch;   // 实验：让 HatchApp 自带的 SentryCrash 能装上，好写出崩溃报告
 
 static void guard_log(const char *line)
 {
@@ -86,7 +87,7 @@ static kern_return_t my_task_set(mach_port_t task, exception_mask_t mask, mach_p
         if (orig_task_set) return orig_task_set(task, mask, port, behavior, flavor);
         return KERN_FAILURE;
     }
-    return KERN_NO_ACCESS;
+    return succeed_for_hatch ? KERN_SUCCESS : KERN_NO_ACCESS;
 }
 
 static kern_return_t my_thread_set(mach_port_t thread, exception_mask_t mask, mach_port_t port,
@@ -99,7 +100,7 @@ static kern_return_t my_thread_set(mach_port_t thread, exception_mask_t mask, ma
         if (orig_thread_set) return orig_thread_set(thread, mask, port, behavior, flavor);
         return KERN_FAILURE;
     }
-    return KERN_NO_ACCESS;
+    return succeed_for_hatch ? KERN_SUCCESS : KERN_NO_ACCESS;
 }
 
 __attribute__((constructor)) static void MuseExcGuardFix_init(void)
@@ -113,6 +114,7 @@ __attribute__((constructor)) static void MuseExcGuardFix_init(void)
     }
     // Every adapted app: iOS 17.2 kills any program whose crash reporter asks for a Mach exception port the old way
     // (EXC_GUARD). PR #82's ExceptionPorts17 does the same for all apps in the 17.2 libraries.
+    succeed_for_hatch = (base && strcmp(base, "HatchApp") == 0) || strcmp(getprogname(), "HatchApp") == 0;
     guard_log(base ? base : "unknown target");
     hook_fn hook = (hook_fn)dlsym(RTLD_DEFAULT, "MSHookFunction");
     if (!hook) {

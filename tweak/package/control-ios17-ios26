@@ -1,6 +1,6 @@
 Package: dev.px86.encore-lite
 Name: Encore Lite (iOS 17 -> iOS 18 + iOS 26)
-Version: 0.4.15-ios17.2-ios26
+Version: 0.4.16-ios17.2-ios26
 Architecture: @ARCHITECTURE@
 Section: Tweaks
 Maintainer: px86 <68357832+px86-dev@users.noreply.github.com>

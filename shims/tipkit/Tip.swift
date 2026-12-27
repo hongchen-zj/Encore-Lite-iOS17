@@ -302,7 +302,7 @@ public struct TipView<Content: Tip>: View {
     }
 }
 
-private struct TipPresentation<T: Tip>: ViewModifier {
+fileprivate struct TipPresentation<T: Tip>: ViewModifier {
     let tip: T?
     let edge: Edge
     let action: (Tips.Action) -> Void

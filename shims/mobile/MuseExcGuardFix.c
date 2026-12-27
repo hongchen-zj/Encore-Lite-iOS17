@@ -7,9 +7,9 @@
  * Muse 21.0.0 自带的旧版 SentryCrash 正是用 EXCEPTION_DEFAULT|MACH_EXCEPTION_CODES
  * 注册 Mach 异常端口，所以启动时在 pthread_once 里被杀。
  *
- * 这里拦截这两个调用：对非 identity-protected 的旧 behavior 直接返回 KERN_SUCCESS，
- * 不向内核注册（崩溃上报的 Mach 异常监视器失效，但信号处理器和 App 本身正常运行）。
- * identity-protected 的合法调用原样转发。
+ * 这里拦截这两个调用：对带端口的旧 behavior 返回内核会回的错误 KERN_NO_ACCESS（PR #82 的做法），
+ * 让自带的 crash reporter 知道自己没装上、按没有 Mach 监视器的路继续；identity-protected 的合法调用、
+ * 以及清掉端口的调用（port 无效）原样转发。
  */
 #include <dlfcn.h>
 #include <stddef.h>
@@ -31,6 +31,10 @@ typedef mach_port_t task_t;
 typedef mach_port_t thread_act_t;
 
 #define KERN_SUCCESS 0
+#define KERN_NO_ACCESS 8
+#define KERN_FAILURE 5
+#define MACH_PORT_NULL ((mach_port_t)0)
+#define MACH_PORT_DEAD (~(mach_port_t)0)
 #define MACH_EXCEPTION_CODES 0x80000000u
 #define EXCEPTION_DEFAULT 1
 #define EXCEPTION_STATE 2
@@ -78,9 +82,11 @@ static kern_return_t my_task_set(mach_port_t task, exception_mask_t mask, mach_p
     char line[160];
     snprintf(line, sizeof(line), "task_set_exception_ports behavior=0x%x identity=%d", (unsigned)behavior, is_identity_protected(behavior));
     guard_log(line);
-    if (!is_identity_protected(behavior)) return KERN_SUCCESS;
-    if (orig_task_set) return orig_task_set(task, mask, port, behavior, flavor);
-    return KERN_SUCCESS;
+    if (port == MACH_PORT_NULL || port == MACH_PORT_DEAD || is_identity_protected(behavior)) {
+        if (orig_task_set) return orig_task_set(task, mask, port, behavior, flavor);
+        return KERN_FAILURE;
+    }
+    return KERN_NO_ACCESS;
 }
 
 static kern_return_t my_thread_set(mach_port_t thread, exception_mask_t mask, mach_port_t port,
@@ -89,9 +95,11 @@ static kern_return_t my_thread_set(mach_port_t thread, exception_mask_t mask, ma
     char line[160];
     snprintf(line, sizeof(line), "thread_set_exception_ports behavior=0x%x identity=%d", (unsigned)behavior, is_identity_protected(behavior));
     guard_log(line);
-    if (!is_identity_protected(behavior)) return KERN_SUCCESS;
-    if (orig_thread_set) return orig_thread_set(thread, mask, port, behavior, flavor);
-    return KERN_SUCCESS;
+    if (port == MACH_PORT_NULL || port == MACH_PORT_DEAD || is_identity_protected(behavior)) {
+        if (orig_thread_set) return orig_thread_set(thread, mask, port, behavior, flavor);
+        return KERN_FAILURE;
+    }
+    return KERN_NO_ACCESS;
 }
 
 __attribute__((constructor)) static void MuseExcGuardFix_init(void)

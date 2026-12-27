@@ -576,6 +576,8 @@ def main():
                 '_$s16FoundationModels9GenerableMp',
                 '__swift_FORCE_LOAD_$_swift_Builtin_float',
             }
+        if have:    # hidden on purpose: the target iOS exports these itself
+            required = {n for n in required if n not in have and n[1:] not in have}
         missing = required - exports
         if missing:
             raise ValueError(f'Missing required exports in EncoreApps17.dylib: {sorted(missing)}')

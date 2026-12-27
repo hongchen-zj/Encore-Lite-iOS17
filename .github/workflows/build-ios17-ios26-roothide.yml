@@ -128,8 +128,8 @@ jobs:
           path: build/ios17_tbds_172
           key: ios17-2-arm64e-tbds-v1
 
-      - name: Write the names iOS 17.2 already exports
-        run: python3 scripts/have_names.py build/ios17_tbds_172 > build/have_172.txt && wc -l build/have_172.txt
+      - name: Write the names iOS 17.2 exports and iOS 17.0 does not
+        run: python3 scripts/have_names.py build/ios17_tbds_172 build/ios17_tbds > build/have_172.txt && wc -l build/have_172.txt
 
       - name: Fetch open-source Swift 6.4.2 runtime sources
         run: bash scripts/modern/swiftrt/fetch_sources.sh

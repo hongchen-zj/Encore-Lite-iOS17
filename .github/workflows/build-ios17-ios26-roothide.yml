@@ -90,6 +90,47 @@ jobs:
           path: build/ios17_tbds
           key: ios17-0-arm64e-tbds-v1
 
+      - name: Restore iOS 17.2 TBDs cache
+        id: cache-tbds172
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ios17_tbds_172
+          key: ios17-2-arm64e-tbds-v1
+
+      - name: Extract iOS 17.2 dyld_shared_cache and generate TBDs
+        if: steps.cache-tbds172.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          IPSW_URL=$(python3 - <<'PY'
+          import json, urllib.request
+          url = "https://api.ipsw.me/v4/device/iPhone15,2?type=ipsw"
+          with urllib.request.urlopen(url, timeout=30) as r:
+              data = json.load(r)
+          for fw in data["firmwares"]:
+              if fw.get("version") == "17.2":
+                  print(fw["url"])
+                  break
+          else:
+              raise SystemExit("Could not find iOS 17.2 firmware for iPhone15,2")
+          PY
+          )
+          mkdir -p build/ios17-cache172
+          ipsw extract --dyld --dyld-arch arm64e --remote "$IPSW_URL" -o build/ios17-cache172
+          CACHE_MAIN=$(find build/ios17-cache172 -name 'dyld_shared_cache_arm64e' | head -n 1)
+          test -n "$CACHE_MAIN"
+          python3 scripts/build_ios17_tbds.py --cache "$CACHE_MAIN" --out build/ios17_tbds_172
+          rm -rf build/ios17-cache172
+
+      - name: Save iOS 17.2 TBDs cache
+        if: steps.cache-tbds172.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/ios17_tbds_172
+          key: ios17-2-arm64e-tbds-v1
+
+      - name: Write the names iOS 17.2 already exports
+        run: python3 scripts/have_names.py build/ios17_tbds_172 > build/have_172.txt && wc -l build/have_172.txt
+
       - name: Fetch open-source Swift 6.4.2 runtime sources
         run: bash scripts/modern/swiftrt/fetch_sources.sh
 
@@ -102,8 +143,8 @@ jobs:
           bash shims/swift-darwin/build.sh "$ENCORE_IOS_TBDS"
           bash shims/swift-signal/build.sh "$ENCORE_IOS_TBDS"
 
-      - name: Build EncoreApps17.dylib (iOS 26 extended edition)
-        run: python3 scripts/build_mobile_ios17.py --ios26
+      - name: Build EncoreApps17.dylib (iOS 26 extended edition, only names iOS 17.2 lacks)
+        run: python3 scripts/build_mobile_ios17.py --ios26 --have build/have_172.txt
 
       - name: Build iOS 17.0 SDK symbol catalog (iOS 26 extended edition)
         run: |
@@ -112,6 +153,15 @@ jobs:
             --library build/mobile17-ios26/EncoreApps17.dylib \
             --shared /usr/lib/EncoreApps17.dylib \
             --out build/sdk17-ios26
+
+      - name: Build muse-memory daemon (iOS 26 extended edition)
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p build/muse-memory
+          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 -O2 -Wall -Werror -o build/muse-memory/muse-memory shims/widget-memory/muse-memory.c
+          ldid -S.github/muse-memory.ents build/muse-memory/muse-memory
+          file build/muse-memory/muse-memory
 
       - name: Package Dopamine-RootHide .deb (iOS 26 extended, iphoneos-arm64e)
         run: python3 tweak/build_ios17.py --ios26
@@ -128,5 +178,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: encore-lite-ios17-ios26-roothide-deb
-          path: build/tweak-ios17-ios26/*.deb
+          path: |
+            build/tweak-ios17-ios26/*.deb
+            build/muse-memory/muse-memory
           if-no-files-found: error

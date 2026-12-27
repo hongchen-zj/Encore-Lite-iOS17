@@ -6,7 +6,7 @@
 
 Output:
   build/tweak-ios17/dev.px86.encore-lite_0.4.12-ios17.1_iphoneos-arm64e.deb
-  build/tweak-ios17-ios26/dev.px86.encore-lite_0.4.12-ios17.2-ios26_iphoneos-arm64e.deb
+  build/tweak-ios17-ios26/dev.px86.encore-lite_0.4.13-ios17.2-ios26_iphoneos-arm64e.deb
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor

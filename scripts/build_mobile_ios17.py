@@ -323,7 +323,7 @@ def compile_ios26_extensions(work, sdk, common, catalyst, desktop, run):
     return extra_objs, hidden_syms
 
 
-def compile_ios17(work, tbds_dir, ios26=False):
+def compile_ios17(work, tbds_dir, ios26=False, have=None):
     sdk = Path(subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip())
     ios = sdk / 'System/iOSSupport'
     frameworks = ios / 'System/Library/Frameworks'
@@ -444,6 +444,15 @@ def compile_ios17(work, tbds_dir, ios26=False):
         taken = set().union(*(build_missing.defined(o) for o in objects if str(o).endswith('.o')))
         objects.extend(build_missing.without_duplicates(ios26_objs, taken, work))
 
+    # 3c. With --have (what the target iOS already exports): a name of the system is never exported again by us,
+    #     since two dyld images of one Swift type or one function is worse than either.
+    if have:
+        ours = set().union(*(build_missing.defined(o) for o in objects if str(o).endswith('.o')))
+        already = {n for n in ours if n in have or n.lstrip('_') in have}
+        if already:
+            print(f'not exporting {len(already)} names the target iOS already has')
+        hidden_syms |= already
+
     # 4. Filtered aliases from shims/mobile/aliases.txt (only emit aliases whose target exists
     #    and whose exported name is not already defined)
     all_defined = set().union(*(build_missing.defined(o) for o in objects if str(o).endswith('.o')))
@@ -536,7 +545,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--ios26', action='store_true',
                     help='include Swift 6.2/6.4 runtime backports and iOS 26 framework shims')
+    ap.add_argument('--have', type=Path, default=None,
+                    help='file of names the target iOS already exports (scripts/have_names.py): ours with those names stay hidden')
     args = ap.parse_args()
+    have = set(args.have.read_text().split()) if args.have else None
 
     out_dir = ROOT / ('build/mobile17-ios26' if args.ios26 else 'build/mobile17')
     tbds_dir = Path(os.environ.get('ENCORE_IOS_TBDS', str(ROOT / 'build/ios17_tbds'))).resolve()
@@ -544,7 +556,7 @@ def main():
         raise SystemExit(f'Missing iOS 17.0 TBDs directory: {tbds_dir}. Run scripts/build_ios17_tbds.py first.')
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
-        lib = compile_ios17(Path(tmp), tbds_dir, ios26=args.ios26)
+        lib = compile_ios17(Path(tmp), tbds_dir, ios26=args.ios26, have=have)
         exports = set(subprocess.check_output(['nm', '-gjU', lib], text=True).splitlines())
         required = {
             '_swift_getTypeByMangledNameInContext2',

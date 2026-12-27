@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent.parent / 'scripts')]
 import compat_symbols
 import mac_sdk
+import ios26
 from without_dups import without_dups
 from salvage import salvage, type_names
 
@@ -271,6 +272,16 @@ def main():
     for name, error in failed:
         print('NOT COMPILED', name, '|', '\n   '.join([l.rsplit('/', 1)[-1] for l in error.splitlines() if 'error:' in l and l[:1] != ' '][:14])[:1800])
         objects.pop(name)
+    # iOS 26 extension: Swift 6.4 runtime shims and the iOS 26 framework shims (ported from the hongchen-zj fork).
+    try:
+        extra = ios26.build(run, OUT, SDK)
+    except SystemExit as e:
+        print('NOT BUILT iOS 26 extension', str(e)[-1500:]); extra = {}
+    if extra:
+        import build_missing
+        taken = {s for p in objects.values() for s in defined_names(p)}
+        merged = build_missing.without_duplicates([extra[k] for k in sorted(extra)], taken, OUT)
+        for k, path in zip(sorted(extra), merged): objects['ios26:' + k] = path
     defined = {s for p in objects.values() for s in defined_names(p)}
     system = have17 - set(FORCED)
     system_types = type_names(system)

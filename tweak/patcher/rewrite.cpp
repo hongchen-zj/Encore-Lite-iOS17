@@ -80,11 +80,18 @@ void setWeak(Bytes &d, const Import &e, bool weak) {
 
 // Frameworks absent from iOS 16 whose every import is therefore missing.
 const std::set<std::string> kUnmapped = {"libswiftObservation", "MarketplaceKit", "Symbols", "libswiftSynchronization",
-                                         "libswift_errno", "libswift_stdio", "libswift_signal"};
+                                         "libswift_errno", "libswift_stdio", "libswift_signal",
+                                         // Swift 6 runtime libraries iOS 17 does not ship (one26)
+                                         "libswift_Builtin_float", "libswift_DarwinFoundation1", "libswift_DarwinFoundation2",
+                                         "libswiftsys_time", "libswift_math", "libswift_time", "libswift_unistd",
+                                         "libswiftCompatibilitySpan"};
 const std::set<std::string> kSplitOverlays = {"libswift_errno", "libswift_stdio", "libswift_signal"};
 // The only modules whose missing functions get a zero-returning stand-in: apps guard the others at the feature level.
 const std::set<std::string> kStandInModules = {"SwiftUI", "SwiftUICore", "UIKit", "Foundation", "CoreGraphics", "Combine",
-                                               "Swift", "Observation", "StoreKit"};
+                                               "Swift", "Observation", "StoreKit",
+                                               // iOS 26 modules (one26)
+                                               "DataDetection", "FoundationModels", "GenerativeModels", "IntelligencePlatform",
+                                               "IntelligenceFlow", "IntelligenceFlowProto", "PhotosIntelligence"};
 // Initializers the compat library wraps under a shorter name of its own.
 const std::map<std::string, std::string> kRenamed = {
     {"_$s9WidgetKit19StaticConfigurationV4kind8provider7contentACyxGSS_qd__x5EntryQyd__ctcAA16TimelineProviderRd__lufC", "_$encoreStaticConfiguration"},
@@ -409,7 +416,10 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
             bool weak = starts(path, "/usr/lib/encore-");
             // A system library iOS 16 does not ship would stop dyld; its imports are redirected or weak below.
             if (starts(path, "/System/Library/") || starts(path, "/usr/lib/swift/"))
-                weak |= absentFramework(path) || found.unavailable.count(encore_library_leaf(path));
+                weak |= absentFramework(path) || found.unavailable.count(encore_library_leaf(path)) || kUnmapped.count(encore_library_leaf(path));
+            // Xcode links a newer Swift runtime library through @rpath (libswiftCompatibilitySpan, Mail etc.): the host has no such file.
+            else if (starts(path, "@rpath/libswift") && kUnmapped.count(encore_library_leaf(path)))
+                weak = true;
             if (weak) store<uint32_t>(data, at, LC_WEAK);
         }
     });

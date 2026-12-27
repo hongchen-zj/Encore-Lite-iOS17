@@ -67,6 +67,12 @@ extern "C" int proc_pidpath(int, void *, uint32_t);
 #ifndef ENCORE_JAILBREAK
 #define ENCORE_JAILBREAK ENCORE_ROOTFUL
 #endif
+
+// one26: apps for iOS 26 and 27 are treated like older ones (decrypted by the installer, as the 26 fork did)
+#ifndef ENCORE_MAX_TARGET_IOS
+#define ENCORE_MAX_TARGET_IOS 28
+#endif
+
 static const bool kEmbeds = ENCORE_JAILBREAK != ENCORE_ROOTFUL;
 
 // iOS's own folders. The tests on a Mac have theirs elsewhere (tweak/tests/state.py).
@@ -650,13 +656,13 @@ static std::vector<App> installedApps() {
             // Info.plist may ask for more than the program does: the App Store thins apps for the iOS that the phone reports and puts
             // that there. Such an app runs here as it is. One that was patched although it does is still looked after.
             uint32_t built = 0;
-            if (a.major < 26 && !a.needsNewer) {
+            if (a.major < ENCORE_MAX_TARGET_IOS && !a.needsNewer) {
                 // It was patched before (not only signed again), or it asks for an iOS that its libraries do not run on.
                 const bool before = record && (![record[@"decrypted"] boolValue] || [record[@"needed"] boolValue]);
                 const uint32_t need = !before && (a.waits || !a.decrypted) && conditionOf(a) == Store ? librariesNeed(a.path, host) : 0;
                 a.needsNewer = a.hidden = before || need;
                 if (need) a.minimum = [NSString stringWithFormat:@"%u.%u", need >> 16, need >> 8 & 255];
-            } else if (a.needsNewer && a.major < 26) {
+            } else if (a.needsNewer && a.major < ENCORE_MAX_TARGET_IOS) {
                 const Condition condition = conditionOf(a, &built);
                 // With a record it was patched before, because it was asked for or by an older version, and stays an app that is: it may count on
                 // what the patch brings, such as not seeing the jailbreak (HEPIQ). Without this an update on iOS 17 took the patch away.
@@ -957,7 +963,7 @@ static void patchApp(const App &a, bool settle = false) {
     const bool signOnly = !a.needsNewer;
     if (signOnly && !a.decrypted) fail(@"%@ supports %@ already", a.name, ELSystemName());
     // One from decrypt.day has nothing to decrypt: it is rewritten like the others.
-    if (a.major >= 26 && !a.decrypted) fail(@"%@ needs iOS %@: %@ cannot open its encryption", a.name, a.minimum, ELSystemName());
+    if (a.major >= ENCORE_MAX_TARGET_IOS && !a.decrypted) fail(@"%@ needs iOS %@: %@ cannot open its encryption", a.name, a.minimum, ELSystemName());
     switch (conditionOf(a)) {
     case Patched: {
         NSDictionary *record = recordOf(a.identifier);
@@ -1207,7 +1213,7 @@ static NSString *exportApp(const App &a) {
     const Condition condition = conditionOf(a); const bool again = condition == Patched;
     if (condition == Unreadable) fail(@"%@ cannot be read", a.name);
     if (condition == Foreign || (!a.needsNewer && !again)) fail(@"%@ is not one that Encore Lite patches", a.name);
-    if (a.major >= 26 && !a.decrypted) fail(@"%@ needs iOS %@: %@ cannot open its encryption", a.name, a.minimum, ELSystemName());
+    if (a.major >= ENCORE_MAX_TARGET_IOS && !a.decrypted) fail(@"%@ needs iOS %@: %@ cannot open its encryption", a.name, a.minimum, ELSystemName());
     say(@"%@ %@: exporting", a.name, a.version);
     Working working(a, @"Exporting");
     NSString *work = [NSString stringWithFormat:@"%@/encore-patch-%d", kWork, getpid()], *copy = [work stringByAppendingPathComponent:a.path.lastPathComponent];
@@ -1377,7 +1383,7 @@ static void report() {
         if (runs) state = @"runs";
         else if (c == Patched) state = old ? @"outdated" : ours ? @"patched" : @"elsewhere";
         else if (c == Foreign) state = @"changed";
-        else if (a.major >= 26 && !a.decrypted) state = @"unsupported";
+        else if (a.major >= ENCORE_MAX_TARGET_IOS && !a.decrypted) state = @"unsupported";
         else if (c == Store) state = [skipped containsObject:a.identifier] ? @"restored" : failed ? @"failed" : @"waiting";
         NSMutableDictionary *entry = [@{@"id": a.identifier, @"name": a.name, @"minimum": a.minimum, @"state": state, @"restorable": @(ours && c != Store && !record[@"discarded"]),
                                         @"kept": @(keptBytes(a.identifier))} mutableCopy];
@@ -1684,7 +1690,7 @@ static bool automaticPass() {
     // New apps first: those patched by an older version work already.
     std::vector<std::pair<App, bool>> todo;
     auto stopped = [&](const App &a) { return [failures[a.identifier][@"reason"] isEqual:kStopped]; };       // last: it may happen again
-    for (bool update : {false, true}) for (bool late : {false, true}) for (auto &a : apps) if (stopped(a) == late && (a.needsNewer || (a.decrypted && !update)) && (a.major < 26 || a.decrypted) && ![skipped containsObject:a.identifier]) todo.push_back({a, update});
+    for (bool update : {false, true}) for (bool late : {false, true}) for (auto &a : apps) if (stopped(a) == late && (a.needsNewer || (a.decrypted && !update)) && (a.major < ENCORE_MAX_TARGET_IOS || a.decrypted) && ![skipped containsObject:a.identifier]) todo.push_back({a, update});
     bool chosen = false;
     for (auto &[a, update] : todo) @autoreleasepool {
         if (serveRequests()) {              // somebody waits for those: not only after all the others
@@ -1901,7 +1907,7 @@ int main(int argc, char **argv) {
                     if (!a.needsNewer) continue;
                     Condition c = conditionOf(a);
                     printf("%-28s %-38s iOS %-6s %s\n", a.name.UTF8String, a.identifier.UTF8String, a.minimum.UTF8String,
-                        a.major >= 26 && !a.decrypted ? "cannot run" : c == Store ? "not patched" : c == Patched ? (recordOf(a.identifier) ? "patched" : "patched elsewhere") : "changed by something else");
+                        a.major >= ENCORE_MAX_TARGET_IOS && !a.decrypted ? "cannot run" : c == Store ? "not patched" : c == Patched ? (recordOf(a.identifier) ? "patched" : "patched elsewhere") : "changed by something else");
                 }
                 return 0;
             }

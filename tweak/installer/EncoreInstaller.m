@@ -27,10 +27,15 @@ static BOOL installs(void) { return enabled() || ELDecryptDay() != ELDecryptDayO
 // What Apple is told when an app is asked for, nil for the truth. If only the newest apps come from decrypt.day, the others come from Apple, which
 // must not send a version for iOS 26: this phone could not open it.
 static BOOL asksForNewest(void) { return ELDecryptDay() == ELDecryptDayAll; }
-static NSString *storeVersion(void) { return asksForNewest() ? kNewestVersion : enabled() ? kVersion : nil; }
-static NSString *storeBuild(void) { return asksForNewest() ? kNewestBuild : enabled() ? kBuild : nil; }
+// one26: on iOS 17 the App Store is told the phone is on iOS 26.2, so apps for iOS 26 (Grok, Antigravity...) are offered.
+// Create /private/var/tmp/encore-spoof-ios18 to fall back to 18.7 (22H20).
+static NSString *const kSpoofVersion = @"26.2", *const kSpoofBuild = @"23C55";
+static BOOL spoofFallback(void) { return access("/private/var/tmp/encore-spoof-ios18", F_OK) == 0; }
+static BOOL onIOS17(void) { const ELSystem *here = ELSystemHere(); return here && here->major == 17; }
+static NSString *storeVersion(void) { if (onIOS17()) return spoofFallback() ? kVersion : kSpoofVersion; return asksForNewest() ? kNewestVersion : enabled() ? kVersion : nil; }
+static NSString *storeBuild(void) { if (onIOS17()) return spoofFallback() ? kBuild : kSpoofBuild; return asksForNewest() ? kNewestBuild : enabled() ? kBuild : nil; }
 // What the App Store's pages are told, which decide whether there is a button to tap.
-static NSString *pageVersion(void) { return ELDecryptDay() != ELDecryptDayOff ? kNewestVersion : enabled() ? kVersion : nil; }
+static NSString *pageVersion(void) { if (onIOS17()) return spoofFallback() ? kVersion : kSpoofVersion; return ELDecryptDay() != ELDecryptDayOff ? kNewestVersion : enabled() ? kVersion : nil; }
 
 static IMP hook(Class cls, const char *name, id block) {
     Method m = cls ? class_getInstanceMethod(cls, sel_registerName(name)) : NULL;

@@ -306,7 +306,7 @@ fileprivate struct TipPresentation<T: Tip>: ViewModifier {
     let tip: T?
     let edge: Edge
     let action: (Tips.Action) -> Void
-    private var presentedState = SwiftUI.State(initialValue: false)
+    var presentedState = SwiftUI.State(initialValue: false)   // not private: the memberwise init would be private too (Swift 6.4)
     private var presented: Bool {
         get { presentedState.wrappedValue }
         nonmutating set { presentedState.wrappedValue = newValue }

@@ -381,6 +381,10 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
             // A system library iOS 16 does not ship would stop dyld; its imports are redirected or weak below.
             if (starts(path, "/System/Library/") || starts(path, "/usr/lib/swift/"))
                 weak |= absentFramework(path) || found.unavailable.count(encore_library_leaf(path));
+            // Xcode links a newer Swift runtime library through @rpath (libswiftCompatibilitySpan, the Swift 6 overlays):
+            // the host has no such file, and the same rule has to make that load weak too.
+            else if (starts(path, "@rpath/libswift") && kUnmapped.count(encore_library_leaf(path)))
+                weak = true;
             if (weak) store<uint32_t>(data, at, LC_WEAK);
         }
     });

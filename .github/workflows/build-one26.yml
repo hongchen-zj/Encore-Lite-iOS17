@@ -57,14 +57,17 @@ jobs:
           )
           mkdir -p build/ios16-cache
           ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o build/ios16-cache
-          find build/ios16-cache -maxdepth 3 -name 'dyld_shared_cache_arm64*' | head
+          # tweak/build.py reads the default path build/ios16-cache/dyld_shared_cache_arm64 (arm64e, no subfolder): move and rename it there
+          D=$(dirname "$(find build/ios16-cache -name 'dyld_shared_cache_arm64e' | head -n 1)")
+          for f in "$D"/dyld_shared_cache_arm64e*; do b=${f##*/}; mv "$f" "build/ios16-cache/${b/dyld_shared_cache_arm64e/dyld_shared_cache_arm64}"; done
+          ls build/ios16-cache | head
 
       - name: EncoreApps16 (iOS 16 library, from source)
         run: |
           set -euo pipefail
           export ENCORE_OPUS_PREFIX="$HOME/.local/opus"
-          CACHE=$(find build/ios16-cache -name 'dyld_shared_cache_arm64e' | head -n 1)
-          test -n "$CACHE"
+          CACHE=build/ios16-cache/dyld_shared_cache_arm64
+          test -f "$CACHE"
           python3 scripts/build_lite.py --cache "$CACHE"
 
       - name: Companion libraries

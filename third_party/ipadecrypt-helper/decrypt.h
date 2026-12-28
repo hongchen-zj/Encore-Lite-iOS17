@@ -11,6 +11,10 @@ int decrypt_bundle(const char *bundle_src, const char *bundle_dst,
 // .appex bundle via the ptrace path.
 void decrypt_appexes(const char *bundle_src, const char *bundle_dst);
 
+// A main program whose encrypted range starts inside a 16K page (Apple's own binaries): decrypt it with a copy whose
+// load command puts the range on the page boundary (see decrypt.c). Returns 1 if the program of the copy was decrypted.
+int decrypt_main_aligned_pages(const char *bundle_dst);
+
 // Zip the staging tree's Payload/ into out_ipa ("-" streams to stdout).
 int run_zip(const char *staging, const char *ipa_path);
 

@@ -575,3 +575,91 @@ int run_zip(const char *staging, const char *ipa_path) {
     if (rc != 0) er("zip writer failed");
     return rc;
 }
+
+
+// ---- main programs whose encrypted range starts inside a 16K page (Apple's own binaries) -------------------------
+// On iOS 17 the kernel hands out zero pages for the encrypted range of a main program when that range does not
+// start on a 16K page (the Apple Store app: cryptoff 0x19000). The very same program is decrypted as usual when
+// its load command says the range starts at the page: start a copy with cryptoff 0x18000 and cryptsize to the end
+// of the page, stopped at once by ptrace, read the page and keep only the part that really is encrypted.
+static uint32_t le32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
+int decrypt_main_aligned_pages(const char *bundle_dst) {
+    char name[512], program[4096], temp[4300];
+    if (spawn_find_main_name(bundle_dst, name, sizeof(name)) != 0) return 0;
+    if ((size_t)snprintf(program, sizeof(program), "%s/%s", bundle_dst, name) >= sizeof(program)) return 0;
+    if ((size_t)snprintf(temp, sizeof(temp), "%s.aligned", program) >= sizeof(temp)) return 0;
+
+    int fd = open(program, O_RDONLY);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0 || st.st_size < 32 || st.st_size > (512LL << 20)) { if (fd >= 0) close(fd); return 0; }
+    const size_t size = (size_t)st.st_size;
+    uint8_t *file = malloc(size);
+    if (!file || fs_read_full(fd, file, size) != 0) { close(fd); free(file); return 0; }
+    close(fd);
+
+    const uint32_t ncmds = le32(file + 16);
+    uint8_t *crypt = NULL; uint32_t off = 0, csize = 0, cid = 0;
+    for (size_t at = 32, i = 0; i < ncmds && at + 8 <= size; i++) {
+        const uint32_t cmd = le32(file + at), cmdsize = le32(file + at + 4);
+        if (cmdsize < 8 || cmdsize > size - at) break;
+        if (cmd == 0x2c && cmdsize >= 24) {          // LC_ENCRYPTION_INFO_64
+            crypt = file + at; off = le32(file + at + 8); csize = le32(file + at + 12); cid = le32(file + at + 16);
+            break;
+        }
+        at += cmdsize;
+    }
+    if (!crypt || !cid || !csize || (off & 0x3fff) == 0 || (size_t)off + csize > size) { free(file); return 0; }
+
+    const uint32_t page = off & ~0x3fffu;
+    const uint32_t span = (off + csize - page + 0x3fff) & ~0x3fffu;      // whole 16K pages holding the range
+    uint8_t *other = malloc(size);
+    if (!other) { free(file); return 0; }
+    memcpy(other, file, size);
+    memcpy(other + (crypt - file) + 8, &page, 4);
+    memcpy(other + (crypt - file) + 12, &span, 4);
+    int tf = open(temp, O_CREAT | O_TRUNC | O_WRONLY, 0755);
+    if (tf < 0 || fs_write_all(tf, other, size) != 0) { if (tf >= 0) close(tf); unlink(temp); free(other); free(file); return 0; }
+    close(tf); free(other);
+
+    attrs_t a; attrs_init(&a);
+    attrs_str(&a, "name", name);
+    emit(LOG_INFO, "image.aligned", &a, "trying the main program with the encrypted range on its 16K page (0x%x, 0x%x)", page, span);
+
+    int ok = 0;
+    pid_t pid = 0; task_t task = MACH_PORT_NULL; int via_ptrace = 0;
+    if (spawn_suspended(NULL, temp, &pid, &task, &via_ptrace) == 0) {
+        mach_vm_address_t base = 0; runtime_image_t rt;
+        if (target_find_main_base(task, &base) == 0 && target_read_runtime_image(task, base, &rt) == 0) {
+            uint8_t *pagebuf = malloc(span); mach_vm_size_t got = 0;
+            kern_return_t kr = pagebuf ? mach_vm_read_overwrite(task, base + page, span,
+                   (mach_vm_address_t)(uintptr_t)pagebuf, &got) : KERN_NO_SPACE;
+            if (kr == KERN_SUCCESS && got == span) {
+                int changed = 0, nonzero = 0;
+                for (uint32_t i = 0; i < csize; i++) {
+                    const uint8_t b = pagebuf[(off - page) + i];
+                    nonzero |= b != 0; changed |= b != file[off + i];
+                }
+                if (nonzero && changed) {
+                    memcpy(file + off, pagebuf + (off - page), csize);
+                    const uint32_t z = 0; memcpy(crypt + 16, &z, 4);
+                    ok = 1;
+                }
+            }
+            free(pagebuf);
+        }
+        ptrace(PT_KILL, pid, 0, 0); task_terminate(task); kill(pid, SIGKILL);
+        int reaped; pid_t rw; do { rw = waitpid(pid, &reaped, 0); } while (rw < 0 && errno == EINTR);
+    }
+    unlink(temp);
+
+    if (ok) {
+        int wf = open(program, O_WRONLY | O_TRUNC);
+        if (wf < 0 || fs_write_all(wf, file, size) != 0) ok = 0;
+        if (wf >= 0) { fchmod(wf, st.st_mode & 07777); close(wf); }
+    }
+    free(file);
+    if (ok) emit(LOG_INFO, "image.done", &a, "decrypted main %s (4K-aligned range, via an aligned copy)", name);
+    else emit(LOG_WARN, "image.failed", &a, "the aligned copy did not give the pages of %s", name);
+    return ok;
+}

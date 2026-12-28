@@ -198,6 +198,7 @@ static int run_decrypt(const decrypt_args_t *a) {
             if (fs_is_encrypted(program)) decrypt_bundle(a->bundle_src, bundle_dst, NULL);
         }
     }
+    if (count_encrypted(bundle_dst, 1)) decrypt_main_aligned_pages(bundle_dst);      // 4K-aligned cryptoff (Apple's own binaries)
     if (!a->skip_appex) {
         decrypt_appexes(a->bundle_src, bundle_dst);
     }

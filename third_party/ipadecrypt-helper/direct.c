@@ -90,9 +90,13 @@ static int decrypt_program(const char *src, const char *dst, const char *part, v
     char *plain = mmap(NULL, span, PROT_READ | PROT_EXEC, MAP_PRIVATE, in, base);
     if (plain == MAP_FAILED) {
         // Refused on some phones with RootHide (issue 9). The kernel wants the pages executable, but not from the start.
-        *error = errno;
+        // Which call failed is kept in *error: the first errno as it is; 0x10000 | errno for the second mmap;
+        // 0x20000 | errno for the mprotect.
+        const int first = errno;
         plain = mmap(NULL, span, PROT_READ, MAP_PRIVATE, in, base);
-        if (plain == MAP_FAILED || mprotect(plain, span, PROT_READ | PROT_EXEC) != 0) return FAIL_MAP;
+        if (plain == MAP_FAILED) { *error = 0x10000 | (errno & 0xffff); return FAIL_MAP; }
+        if (mprotect(plain, span, PROT_READ | PROT_EXEC) != 0) { *error = 0x20000 | (errno & 0xffff); return FAIL_MAP; }
+        *error = first;
     }
     if (mremap_encrypted(plain, span, p.cryptid, (uint32_t)p.header.cputype, (uint32_t)p.header.cpusubtype) != 0) { *error = errno; return FAIL_REMAP; }
 

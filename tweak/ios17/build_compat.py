@@ -274,7 +274,7 @@ def main():
         objects.pop(name)
     # iOS 26 extension: Swift 6.4 runtime shims and the iOS 26 framework shims (ported from the hongchen-zj fork).
     try:
-        extra = ios26.build(run, OUT, SDK)
+        extra = ios26.build(run, OUT, mac_sdk.SDK)
     except SystemExit as e:
         print('NOT BUILT iOS 26 extension', str(e)[-1500:]); extra = {}
     if extra:

@@ -140,10 +140,10 @@ static BOOL purchaseURL(NSURL *url) {
 }
 
 static BOOL updatesURL(NSURL *url) {
+    // The catalog API (app pages, search, updates) decides what version of an app this phone can have.
+    // All of its hosts answer above 17 with the app as it is today; the sign-in hosts are not among them.
     NSString *host = url.host.lowercaseString;
-    if (![host isEqual:@"amp-api-updates.apps.apple.com"] && ![host isEqual:@"amp-api.apps.apple.com"]) return NO;
-    NSString *path = url.path;
-    return path.length && [path rangeOfString:@"^/v1/catalog/[a-zA-Z]{2}/updates$" options:NSRegularExpressionSearch].location != NSNotFound;
+    return host.length && [host rangeOfString:@"^amp-api[a-z-]*\\.apps\\.apple\\.com$" options:NSRegularExpressionSearch].location != NSNotFound;
 }
 
 static NSURLRequest *withStoreAgent(NSURLRequest *request, NSString *version, NSString *build) {

@@ -26,6 +26,7 @@ IOS26_FORCE_LOAD_MARKERS = (
     '__swift_FORCE_LOAD_$_swift_time',
     '__swift_FORCE_LOAD_$_swift_unistd',
     '__swift_FORCE_LOAD_$_swiftCompatibilitySpan',
+    '__swift_FORCE_LOAD_$_swiftIOKit',
 )
 
 # Standalone iOS 26 / 18.4+ framework shims from shims/modern/swift/ safe to export on iOS 17.0.

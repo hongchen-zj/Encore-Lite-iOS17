@@ -997,7 +997,31 @@ static void patchApp(const App &a, bool settle = false) {
         } else {
             working.setStep(@"Decrypting");
             say(@"  decrypting");
+            // The helper decrypts by launching the app, and SpringBoard only starts an app whose MinimumOSVersion this system meets.
+            // Tell it the system's version in the bundle while the app is launched; the App Store's value goes back afterwards.
+            NSString *plist = [a.path stringByAppendingPathComponent:@"Info.plist"];
+            NSData *appStorePlist = [NSData dataWithContentsOfFile:plist];
+            NSDictionary *info = appStorePlist ? [NSPropertyListSerialization propertyListWithData:appStorePlist options:0 format:NULL error:nil] : nil;
+            NSOperatingSystemVersion running = NSProcessInfo.processInfo.operatingSystemVersion;
+            NSString *runningVersion = [NSString stringWithFormat:@"%ld.%ld", (long)running.majorVersion, (long)running.minorVersion];
+            bool lowered = [info isKindOfClass:NSDictionary.class] && ELVersionNumber(text(info[@"MinimumOSVersion"])) > ELVersionNumber(runningVersion);
+            if (lowered) {
+                NSMutableDictionary *changed = [info mutableCopy]; changed[@"MinimumOSVersion"] = runningVersion;
+                NSData *data = [NSPropertyListSerialization dataWithPropertyList:changed format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+                if (data) { writeFile(plist, data.bytes, data.length, nullptr); chmod(plist.fileSystemRepresentation, 0644); }
+                else lowered = false;
+            }
             int status = run(@[kHelper, @"-v", @"decrypt", @"--out-dir", a.identifier, a.path, work], log);
+            if (lowered) {
+                if (appStorePlist) writeFile(plist, appStorePlist.bytes, appStorePlist.length, nullptr);     // the App Store's own file again
+                NSString *copied = [copy stringByAppendingPathComponent:@"Info.plist"]; NSData *there = [NSData dataWithContentsOfFile:copied];
+                NSDictionary *from = there ? [NSPropertyListSerialization propertyListWithData:there options:0 format:NULL error:nil] : nil;
+                if ([from isKindOfClass:NSDictionary.class]) {
+                    NSMutableDictionary *back = [from mutableCopy]; back[@"MinimumOSVersion"] = info[@"MinimumOSVersion"];
+                    NSData *data = [NSPropertyListSerialization dataWithPropertyList:back format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+                    if (data) { writeFile(copied, data.bytes, data.length, nullptr); chmod(copied.fileSystemRepresentation, 0644); }
+                }
+            }
             if (status || !looksLikeMacho([copy stringByAppendingPathComponent:a.executable])) fail(@"decryption failed (%d)", status);
         }
 

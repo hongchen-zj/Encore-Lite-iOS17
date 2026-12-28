@@ -1,11 +1,13 @@
 """What the package has for iOS 17 only: the libraries and lists build_compat.py made, in a folder for each version of iOS 17 (system.h)."""
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / 'build/ios17'
-SYSTEMS = ('17.0', '17.1', '17.2', '17.3')
+# one26: ENCORE_SYSTEMS=17.2 builds a package with only that version's half (a quick build for the phone's own iOS).
+SYSTEMS = tuple(s for s in os.environ.get('ENCORE_SYSTEMS', '').split(',') if s) or ('17.0', '17.1', '17.2', '17.3')
 NAMES = ('EncoreApps16.dylib', 'libswift_errno.dylib', 'libswift_stdio.dylib', 'libswift_signal.dylib')        # the first as the shims look for it
 
 

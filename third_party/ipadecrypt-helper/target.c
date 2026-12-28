@@ -177,22 +177,33 @@ int target_vm_read_crypt(task_t task,
                          const mach_slice_t *slice,
                          uint8_t *buf,
                          char *err_msg, size_t err_cap) {
-    mach_vm_address_t src = image_base + slice->crypt.cryptoff;
-    mach_vm_address_t dst = (mach_vm_address_t)(uintptr_t)
-        (buf + slice->slice.slice_offset + slice->crypt.cryptoff);
-    mach_vm_size_t remaining = slice->crypt.cryptsize;
-    while (remaining > 0) {
-        mach_vm_size_t chunk = remaining > 0x100000 ? 0x100000 : remaining;
+    // The kernel faults and decrypts whole pages, and an encrypted range need not start on a page boundary (Apple's
+    // own binaries: cryptoff 0x19000). Read from the page the range starts in to the end of the page it ends in, then
+    // keep only the range itself.
+    const mach_vm_size_t page = 0x4000;             // arm64 iOS: 16K pages
+    const mach_vm_address_t want = image_base + slice->crypt.cryptoff;
+    const mach_vm_address_t src = want & ~(mach_vm_address_t)(page - 1);
+    const size_t lead = (size_t)(want - src);
+    const mach_vm_size_t span = ((mach_vm_size_t)lead + slice->crypt.cryptsize + page - 1) & ~(page - 1);
+    uint8_t *pagebuf = malloc(span);
+    if (!pagebuf) return -1;
+    mach_vm_size_t done = 0;
+    while (done < span) {
+        mach_vm_size_t chunk = span - done > 0x100000 ? 0x100000 : span - done;
         mach_vm_size_t got = 0;
-        kern_return_t kr = mach_vm_read_overwrite(task, src, chunk, dst, &got);
+        kern_return_t kr = mach_vm_read_overwrite(task, src + done, chunk,
+            (mach_vm_address_t)(uintptr_t)(pagebuf + done), &got);
         if (kr != KERN_SUCCESS || got == 0) {
             if (err_msg) snprintf(err_msg, err_cap, "vm_read@0x%llx size=0x%llx kr=%d",
-                                   (unsigned long long)src,
+                                   (unsigned long long)(src + done),
                                    (unsigned long long)chunk, kr);
+            free(pagebuf);
             return -1;
         }
-        src += got; dst += got; remaining -= got;
+        done += got;
     }
+    memcpy(buf + slice->slice.slice_offset + slice->crypt.cryptoff, pagebuf + lead, slice->crypt.cryptsize);
+    free(pagebuf);
     return 0;
 }
 

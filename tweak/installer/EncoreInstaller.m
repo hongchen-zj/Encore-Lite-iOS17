@@ -268,6 +268,39 @@ static IMP replaceVersion(Class cls, SEL selector, IMP replacement) {
     return method ? method_setImplementation(method, replacement) : NULL;
 }
 
+// The App Store app itself compares an app's minimum system with the one this phone has, and refuses ("update to iOS 26.0
+// to download") when that is the real 17.2 although its pages were already told otherwise. It is not the process that signs
+// in, so the same version its pages get is given to its own checks. (One26)
+static NSOperatingSystemVersion storeSystem(void) {
+    NSArray<NSString *> *parts = [pageVersion() componentsSeparatedByString:@"."];
+    NSOperatingSystemVersion v = {0, 0, 0};
+    if (parts.count > 0) v.majorVersion = parts[0].integerValue;
+    if (parts.count > 1) v.minorVersion = parts[1].integerValue;
+    return v;
+}
+static NSOperatingSystemVersion storeOSVersion(id self, SEL cmd) { return storeSystem(); }
+static NSString *storeOSVersionString(id self, SEL cmd) {
+    NSOperatingSystemVersion v = storeSystem();
+    return [NSString stringWithFormat:@"Version %ld.%ld (Build %@)", (long)v.majorVersion, (long)v.minorVersion, kSpoofBuild];
+}
+static BOOL storeOSAtLeast(id self, SEL cmd, NSOperatingSystemVersion wanted) {
+    NSOperatingSystemVersion v = storeSystem();
+    if (wanted.majorVersion != v.majorVersion) return wanted.majorVersion < v.majorVersion;
+    if (wanted.minorVersion != v.minorVersion) return wanted.minorVersion < v.minorVersion;
+    return wanted.patchVersion <= v.patchVersion;
+}
+static NSString *storeDeviceVersion(id self, SEL cmd) {
+    NSOperatingSystemVersion v = storeSystem();
+    return [NSString stringWithFormat:@"%ld.%ld", (long)v.majorVersion, (long)v.minorVersion];
+}
+static void hookAppStoreVersion(void) {
+    Class process = object_getClass(NSProcessInfo.processInfo);
+    replaceVersion(process, @selector(operatingSystemVersion), (IMP)storeOSVersion);
+    replaceVersion(process, @selector(operatingSystemVersionString), (IMP)storeOSVersionString);
+    replaceVersion(process, @selector(isOperatingSystemAtLeastVersion:), (IMP)storeOSAtLeast);
+    replaceVersion(objc_getClass("UIDevice"), sel_registerName("systemVersion"), (IMP)storeDeviceVersion);
+}
+
 static void hookTestFlight(void) {
     Class process = object_getClass(NSProcessInfo.processInfo);
     realOS = replaceVersion(process, @selector(operatingSystemVersion), (IMP)betaVersion);
@@ -288,7 +321,7 @@ static void hookTestFlight(void) {
 __attribute__((constructor)) static void start(void) {
     // Nothing at all while the App Store is still being loaded: EncoreStore.m says why.
     if (!strcmp(getprogname(), "AppStore")) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (ELSystemHere()) hookPages(); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (ELSystemHere()) { hookPages(); hookAppStoreVersion(); } });
         return;
     }
     @autoreleasepool {

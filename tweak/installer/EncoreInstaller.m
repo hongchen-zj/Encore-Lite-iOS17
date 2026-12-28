@@ -187,6 +187,8 @@ static NSURLRequest *withStoreVersion(NSURLRequest *request) {
     return copy;
 }
 
+// The version has to be the device's own (AMSDevice), not only what the purchase says: with pull request 134, which changed only the requests for
+// purchases and updates, the App Store refused every app for iOS 18 ("requires iOS 18.0 or later"; Strava, 28 December).
 static void hookStore(void) {
     dlopen("/System/Library/PrivateFrameworks/AppleMediaServices.framework/AppleMediaServices", RTLD_LAZY);
     Class session = objc_getClass("AMSURLSession");

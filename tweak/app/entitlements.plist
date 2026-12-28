@@ -69,11 +69,14 @@
     <string>data-allowed-write</string>
   </array>
   <!-- Installing what was downloaded (Install.m). -->
+  <key>com.apple.private.uninstall.deletion</key><true/>
   <key>com.apple.private.mobileinstall.allowedSPI</key>
   <array>
     <string>Install</string>
     <string>InstallForLaunchServices</string>
     <string>InstallLocalProvisioned</string>
+    <string>Uninstall</string>
+    <string>UninstallForLaunchServices</string>
   </array>
   <key>com.apple.security.iokit-user-client-class</key>
   <array>

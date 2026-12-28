@@ -79,7 +79,12 @@ struct EncoreWidgetContainer<Content: View, Background: View>: View {
         if state == 0 {
             switch place {
             case .widget: content.background(alignment: alignment) { background }
-            case .screen: ZStack(alignment: alignment) { background.ignoresSafeArea(); content }
+            case .screen:
+                ZStack(alignment: alignment) {
+                    EncoreNavigationClearHost().allowsHitTesting(false)
+                    background.ignoresSafeArea()
+                    content
+                }
             case .header, .whole:
                 // From the top of the screen, also when it is pulled down; down to the content's end, or the screen's.
                 content.frame(maxWidth: .infinity).background(alignment: .top) {
@@ -93,6 +98,47 @@ struct EncoreWidgetContainer<Content: View, Background: View>: View {
         } else {
             EncoreWidgetMarginLayout(margin: state == 2 ? 16 : 0) { ZStack { content } }
                 .background(alignment: alignment) { background }
+        }
+    }
+}
+
+// Clears the enclosing NavigationStack _UIHostingView's default opaque systemBackground
+// so .containerBackground(.clear, for: .navigation) reveals underlying views on iOS 16.
+private struct EncoreNavigationClearHost: UIViewRepresentable {
+    func makeUIView(context: Context) -> EncoreNavigationClearHostView {
+        let view = EncoreNavigationClearHostView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        return view
+    }
+    func updateUIView(_ uiView: EncoreNavigationClearHostView, context: Context) {
+        uiView.clearEnclosingHost()
+    }
+}
+
+private final class EncoreNavigationClearHostView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { clearEnclosingHost() }
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        clearEnclosingHost()
+    }
+    func clearEnclosingHost() {
+        var cur = superview
+        for _ in 0..<6 {
+            guard let view = cur else { break }
+            let name = String(describing: type(of: view))
+            if name.contains("_UIHostingView"),
+               let parent = view.superview,
+               String(describing: type(of: parent)).contains("UIViewControllerWrapperView") {
+                if view.backgroundColor != .clear { view.backgroundColor = .clear }
+                if view.isOpaque { view.isOpaque = false }
+                break
+            }
+            cur = view.superview
         }
     }
 }

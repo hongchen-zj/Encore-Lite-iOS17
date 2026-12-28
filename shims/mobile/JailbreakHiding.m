@@ -6,8 +6,9 @@
 // probes and its list of loaded images omit them.
 //
 // What is hidden is a fixed list of jailbreak artifacts (paths, URL schemes, image names), never
-// anything of the app's own. Only the process's file-probing entry points are filtered; dyld and
-// the injected libraries keep their real view. With /private/var/tmp/encore-show-jailbreak
+// anything of the app's own. Only the process's file-probing entry points are filtered; dyld keeps
+// its real view, and so does everything a jailbreak brings into the app (isTweak): until 0.5.5 a tweak
+// that looked for its files or an injector that looked for tweaks after the launch found nothing. With /private/var/tmp/encore-show-jailbreak
 // present nothing is hidden (for diagnosing).
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -18,6 +19,8 @@
 #import <mach-o/dyld.h>
 #import <objc/runtime.h>
 #import <os/lock.h>
+#import <pthread.h>
+#import <stdatomic.h>
 #import <stdlib.h>
 #import <stdarg.h>
 #import <stdio.h>
@@ -77,34 +80,71 @@ static BOOL hiddenPath(const char *path) {
     return NO;
 }
 
+// Whose code this is: the app's, the system's, or something that was injected. Ours counts as the system's, as it only passes on what was asked.
+enum { FromApp = 1, FromSystem, FromTweak };
+extern const void *_dyld_get_shared_cache_range(size_t *length);
+static int ownerOf(const void *address) {
+    static _Atomic uintptr_t known[256];                    // page, and the answer in its lowest bits
+    const uintptr_t page = (uintptr_t)address & ~(uintptr_t)0xFFF;
+    _Atomic uintptr_t *entry = &known[(page >> 12) % 256];
+    const uintptr_t seen = atomic_load_explicit(entry, memory_order_relaxed);
+    if ((seen & ~(uintptr_t)3) == page && (seen & 3)) return (int)(seen & 3);
+    static const char *cache; static size_t length; static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = _dyld_get_shared_cache_range(&length); });
+    Dl_info info; int owner = FromApp;
+    if (cache && (const char *)address >= cache && (const char *)address < cache + length) owner = FromSystem;
+    else if (!dladdr(address, &info) || !info.dli_fname) return FromApp;       // code made at run time: not kept
+    else if (strstr(info.dli_fname, "EncoreApps16") || strstr(info.dli_fname, "ellekit")) owner = FromSystem;
+    else if (strstr(info.dli_fname, "/.jbroot-") || !strstr(info.dli_fname, "/containers/Bundle/Application/")) owner = FromTweak;
+    atomic_store_explicit(entry, page | (uintptr_t)owner, memory_order_relaxed);
+    return owner;
+}
+// Whether a tweak is asking, itself or through Foundation: the first one on the stack that is not the system. Only looked at when the
+// answer matters, for a path that is hidden.
+static BOOL isTweak(const void *caller, const void *frame) {
+    const uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pthread_self()), size = pthread_get_stacksize_np(pthread_self());
+    const uintptr_t *fp = frame;
+    for (int i = 0; i < 64; i++) {
+        const int owner = ownerOf(caller);
+        if (owner != FromSystem) return owner == FromTweak;
+        if ((uintptr_t)fp < top - size || (uintptr_t)fp > top - 16 || ((uintptr_t)fp & 7)) return NO;
+        const uintptr_t *next = (const uintptr_t *)(fp[0] & ~(1ULL << 60));    // Swift marks its asynchronous frames there
+        caller = (const void *)(fp[1] & 0xFFFFFFFFFULL);                      // without a signature, if it has one
+        if (next <= fp) { if (next) return NO; return ownerOf(caller) == FromTweak; }
+        fp = next;
+    }
+    return NO;
+}
+#define HIDDEN(path) (hiddenPath(path) && !isTweak(__builtin_return_address(0), *(void **)__builtin_frame_address(0)))
+
 static int (*real_stat)(const char *, struct stat *);
 static int hook_stat(const char *path, struct stat *buf) {
-    if (hiddenPath(path)) { errno = ENOENT; return -1; }
+    if (HIDDEN(path)) { errno = ENOENT; return -1; }
     return real_stat(path, buf);
 }
 static int (*real_lstat)(const char *, struct stat *);
 static int hook_lstat(const char *path, struct stat *buf) {
-    if (hiddenPath(path)) { errno = ENOENT; return -1; }
+    if (HIDDEN(path)) { errno = ENOENT; return -1; }
     return real_lstat(path, buf);
 }
 static int (*real_access)(const char *, int);
 static int hook_access(const char *path, int mode) {
-    if (hiddenPath(path)) { errno = ENOENT; return -1; }
+    if (HIDDEN(path)) { errno = ENOENT; return -1; }
     return real_access(path, mode);
 }
 static int (*real_faccessat)(int, const char *, int, int);
 static int hook_faccessat(int fd, const char *path, int mode, int flag) {
-    if (path && path[0] == '/' && hiddenPath(path)) { errno = ENOENT; return -1; }
+    if (path && path[0] == '/' && HIDDEN(path)) { errno = ENOENT; return -1; }
     return real_faccessat(fd, path, mode, flag);
 }
 static FILE *(*real_fopen)(const char *, const char *);
 static FILE *hook_fopen(const char *path, const char *mode) {
-    if (hiddenPath(path)) { errno = ENOENT; return NULL; }
+    if (HIDDEN(path)) { errno = ENOENT; return NULL; }
     return real_fopen(path, mode);
 }
 static DIR *(*real_opendir)(const char *);
 static DIR *hook_opendir(const char *path) {
-    if (hiddenPath(path)) { errno = ENOENT; return NULL; }
+    if (HIDDEN(path)) { errno = ENOENT; return NULL; }
     return real_opendir(path);
 }
 static char *(*real_getenv)(const char *);
@@ -151,31 +191,33 @@ static uint32_t realIndex(uint32_t visible) {
     os_unfair_lock_unlock(&gMapLock);
     return result;
 }
+#define TWEAK_ASKS (ownerOf(__builtin_return_address(0)) == FromTweak)
 static uint32_t hook_imageCount(void) {
+    if (TWEAK_ASKS) return real_imageCount();
     os_unfair_lock_lock(&gMapLock);
     refreshMapLocked();
     uint32_t visible = gVisibleCount;
     os_unfair_lock_unlock(&gMapLock);
     return visible;
 }
-static const char *hook_imageName(uint32_t i) { uint32_t r = realIndex(i); return r == UINT32_MAX ? NULL : real_imageName(r); }
-static const struct mach_header *hook_imageHeader(uint32_t i) { uint32_t r = realIndex(i); return r == UINT32_MAX ? NULL : real_imageHeader(r); }
-static intptr_t hook_imageSlide(uint32_t i) { uint32_t r = realIndex(i); return r == UINT32_MAX ? 0 : real_imageSlide(r); }
+static const char *hook_imageName(uint32_t i) { if (TWEAK_ASKS) return real_imageName(i); uint32_t r = realIndex(i); return r == UINT32_MAX ? NULL : real_imageName(r); }
+static const struct mach_header *hook_imageHeader(uint32_t i) { if (TWEAK_ASKS) return real_imageHeader(i); uint32_t r = realIndex(i); return r == UINT32_MAX ? NULL : real_imageHeader(r); }
+static intptr_t hook_imageSlide(uint32_t i) { if (TWEAK_ASKS) return real_imageSlide(i); uint32_t r = realIndex(i); return r == UINT32_MAX ? 0 : real_imageSlide(r); }
 
 // Objective-C probes.
 static BOOL (*origExists)(id, SEL, NSString *);
 static BOOL swizzledExists(id self, SEL sel, NSString *path) {
-    if (hiddenPath(path.length ? path.UTF8String : NULL)) return NO;
+    if (HIDDEN(path.length ? path.UTF8String : NULL)) return NO;
     return origExists(self, sel, path);
 }
 static BOOL (*origExistsDir)(id, SEL, NSString *, BOOL *);
 static BOOL swizzledExistsDir(id self, SEL sel, NSString *path, BOOL *dir) {
-    if (hiddenPath(path.length ? path.UTF8String : NULL)) return NO;
+    if (HIDDEN(path.length ? path.UTF8String : NULL)) return NO;
     return origExistsDir(self, sel, path, dir);
 }
 static BOOL (*origCanOpen)(id, SEL, NSURL *);
 static BOOL swizzledCanOpen(id self, SEL sel, NSURL *url) {
-    if (!gShow && url.scheme) {
+    if (!gShow && url.scheme && !isTweak(__builtin_return_address(0), *(void **)__builtin_frame_address(0))) {
         for (size_t i = 0; i < sizeof kHiddenSchemes / sizeof *kHiddenSchemes; i++)
             if ([url.scheme caseInsensitiveCompare:@(kHiddenSchemes[i])] == NSOrderedSame) return NO;
     }

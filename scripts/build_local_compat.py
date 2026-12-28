@@ -199,6 +199,10 @@ def compile_all(work, *, mobile=False, diagnostics=()):
         run(common + desktop + ['-module-name', 'MarketplaceKit', '-emit-object',
                                 SHIMS / 'marketplace/AppDistributor.swift', '-o', 'marketplace.o'])
         objects.append(work / 'marketplace.o')
+        run(common + catalyst + ['-module-name', 'WorkoutKit', '-Xfrontend', '-disable-autolink-framework', '-Xfrontend', 'HealthKit',
+                                 '-emit-object', SHIMS / 'workoutkit/WorkoutKit.swift', '-o', 'workoutkit.o'])
+        target_platform(work / 'workoutkit.o')
+        objects.append(work / 'workoutkit.o')
         objects.extend(newer_foundation.result())
         objects.extend(swiftdata.result())
         objects.extend(sorted((SHIMS / 'mobile').glob('*.c')))

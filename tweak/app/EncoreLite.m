@@ -2,8 +2,9 @@
 //
 //   App Store compatibility   the switch EncoreInstaller asks: while the file kOffFile exists the phone reports its real iOS
 //   decrypt.day downloads     off, only for apps for iOS 26 and 27, or for all that need a newer iOS (DecryptDay.m, Install.m)
+//   Import IPA                an app from a file, chosen here or opened with this app elsewhere: already decrypted, or the user's own
 //   Update patches automatically   while off, patched apps wait for the user after an update of Encore Lite
-//   Apps                      those that need a newer iOS and what became of them, with Patch and Restore for each
+//   Apps                      those that need a newer iOS and what became of them, with Patch, Stop, Restore and Delete for each
 //   Live Log                  what encore-patch and its decryption helper write, as they write it
 //   Stored Files              the App Store files that encore-patch keeps to restore an app, and its temporary folders
 //   Clear Logs                empties those logs
@@ -14,6 +15,7 @@
 #import "../DecryptDayMode.h"
 #import "../System.h"
 #import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -57,7 +59,26 @@ static BOOL openApp(NSString *identifier) {
     id workspace = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
     return ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, NSSelectorFromString(@"openApplicationWithBundleID:"), identifier);
 }
-static NSString *stateFile(NSString *name) { return [stateFolder() stringByAppendingPathComponent:name]; }
+// encore-patch keeps the lists in the jailbreak's own folder as well (share in patcher/main.mm), for a phone that does not let this app into root's.
+static NSString *stateFile(NSString *name) {
+    NSString *path = [stateFolder() stringByAppendingPathComponent:name];
+    if (rootless() && access(path.fileSystemRepresentation, R_OK) && errno != ENOENT) {
+        NSString *shared = [jailbreakPath(@"/var/lib/encore-lite") stringByAppendingPathComponent:name];
+        if (!access(shared.fileSystemRepresentation, R_OK)) return shared;
+    }
+    return path;
+}
+// Why the state folder cannot be read: what is said about each folder on the way to it. Empty if it can.
+static NSString *stateAccess(void) {
+    if (!access(stateFolder().fileSystemRepresentation, R_OK | X_OK) || errno == ENOENT) return @"";
+    NSMutableString *out = [NSMutableString stringWithFormat:@"State folder: %s\n", strerror(errno)]; NSString *path = @"/";
+    for (NSString *part in stateFolder().pathComponents) {
+        path = [path stringByAppendingPathComponent:part]; struct stat st;
+        if (lstat(path.fileSystemRepresentation, &st)) [out appendFormat:@"  %@: %s\n", path, strerror(errno)];
+        else [out appendFormat:@"  %@: %o, owner %d:%d\n", path, st.st_mode, st.st_uid, st.st_gid];
+    }
+    return out;
+}
 static NSArray<NSString *> *logFiles(void) { return @[jailbreakPath(@"/var/log/encore-patch.log"), jailbreakPath(@"/var/log/encore-decrypt.log")]; }
 
 static NSString *packageVersion(void) {
@@ -361,6 +382,7 @@ static NSURL *exportLogs(void) {
         if (data) [zip add:[folder stringByAppendingPathComponent:path.lastPathComponent] data:data];
     };
     for (NSString *path in logFiles()) add(path, @"logs");
+    [summary appendString:stateAccess()];
     add(@"/private/var/tmp/encore-launch.plist", @"state");
     add(stateFile(@"decrypting.log"), @"logs");
     for (NSString *name in @[@"status.plist", @"working.plist", @"result.plist", @"failures.plist", @"skip.plist"]) add(stateFile(name), @"state");
@@ -824,7 +846,7 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
     _close.hidden = YES;                    // iOS cannot stop an installation halfway
     UIApplication *app = UIApplication.sharedApplication;
     __block UIBackgroundTaskIdentifier task = [app beginBackgroundTaskWithExpirationHandler:^{ [app endBackgroundTask:task]; task = UIBackgroundTaskInvalid; }];
-    EncoreInstallIPA(path, [appID stringByReplacingOccurrencesOfString:@"id" withString:@""], name, stateFolder(), ^(NSString *message) {
+    EncoreInstallIPA(path, [appID stringByReplacingOccurrencesOfString:@"id" withString:@""], name, NO, stateFolder(), ^(NSString *message) {
         self->_status.text = message;
     }, ^(NSString *error) {
         self->_installing = NO;
@@ -860,10 +882,12 @@ static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatt
 @interface UIImage (Private)
 + (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)identifier format:(int)format scale:(CGFloat)scale;
 @end
+// In the size of the Home Screen (2): iOS keeps what it drew, and of a size only this app asks for that can be an empty one, from while the app was replaced.
+static UIImage *noIcon(void) { return [UIImage systemImageNamed:@"app.dashed"]; }
 static UIImage *iconOf(NSString *identifier) {
     UIImage *icon = [UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]
-        ? [UIImage _applicationIconImageForBundleIdentifier:identifier format:0 scale:UIScreen.mainScreen.scale] : nil;
-    return icon ?: [UIImage systemImageNamed:@"app.dashed"];
+        ? [UIImage _applicationIconImageForBundleIdentifier:identifier format:2 scale:UIScreen.mainScreen.scale] : nil;
+    return icon ?: noIcon();
 }
 
 // ---- installed apps with a version for a newer iOS ----------------------------
@@ -871,7 +895,7 @@ static UIImage *iconOf(NSString *identifier) {
 static NSString *const kNewerChanged = @"EncoreNewerChanged";
 static NSComparisonResult compareVersions(NSString *one, NSString *two) {
     NSArray<NSString *> *a = [one componentsSeparatedByString:@"."], *b = [two componentsSeparatedByString:@"."];
-    for (NSUInteger i = 0; i < 3; i++) {
+    for (NSUInteger i = 0; i < MAX(a.count, b.count); i++) {
         const NSInteger x = i < a.count ? a[i].integerValue : 0, y = i < b.count ? b[i].integerValue : 0;
         if (x != y) return x < y ? NSOrderedAscending : NSOrderedDescending;
     }
@@ -888,11 +912,12 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
 - (void)load:(BOOL)again;
 @end
 @implementation NewerVersions { NSArray<NSDictionary *> *_apps; NSDate *_when; NSObject *_run; }
-// Without what was updated since: the daemon's list lags behind.
+// Without what was updated since: the daemon's list lags behind. Muse calls itself 21.0.0, and the App Store the same one 21.0.
 - (NSArray<NSDictionary *> *)apps {
     NSDictionary *notes = [NSDictionary dictionaryWithContentsOfFile:stateFile(@"versions.plist")];
     return [_apps filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *app, NSDictionary *bindings) {
-        return ![text(notes[app[@"id"]][@"now"][@"version"]) isEqual:app[@"version"]];
+        NSString *now = text(notes[app[@"id"]][@"now"][@"version"]);
+        return !now.length || compareVersions(now, app[@"version"]) != NSOrderedSame;
     }]];
 }
 + (instancetype)shared { static NewerVersions *one; static dispatch_once_t once; dispatch_once(&once, ^{ one = [self new]; }); return one; }
@@ -1073,21 +1098,35 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
 }
 @end
 
-enum { SectionSwitch, SectionDecryptDay, SectionNewer, SectionUpdates, SectionApps, SectionFiles, SectionLogs, SectionCount };
-static const NSInteger kFirstOther = SectionFiles;       // of the second tab; those before it are on the home tab
+typedef NS_ENUM(NSInteger, Tab) { TabApps, TabTroubleshooting, TabSettings };
+enum { SectionOff, SectionFile, SectionNewer, SectionUpdateAll, SectionApps, SectionSwitch, SectionDecryptDay, SectionUpdates, SectionHide, SectionFiles, SectionLogs };
+static NSArray<NSNumber *> *sectionsOf(Tab tab) {
+    return tab == TabApps ? @[@(SectionOff), @(SectionFile), @(SectionNewer), @(SectionUpdateAll), @(SectionApps)]
+        : tab == TabSettings ? @[@(SectionSwitch), @(SectionUpdates), @(SectionHide), @(SectionDecryptDay)] : @[@(SectionFiles), @(SectionLogs)];
+}
+static NSString *const kShowNative = @"ShowNativeApps";         // in this app's own settings; hidden unless it is set
+static BOOL hidesNative(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:kShowNative]; }
 
 static NSString *const kClear = @"logs";    // a request without an app
-// Both tabs: the home one, and with `troubleshooting` the one with the stored files and the logs.
-@interface EncoreController : UITableViewController
-@property (nonatomic) BOOL troubleshooting;
+// All three tabs.
+@interface EncoreController : UITableViewController <UIDocumentPickerDelegate, UISearchResultsUpdating>
+@property (nonatomic) Tab part;
 - (void)startDecryptDownload:(NSString *)appStoreID name:(NSString *)name;
+- (void)installFile:(NSURL *)file;
 @end
 @implementation EncoreController {
     NSArray<NSDictionary *> *_apps;             // nil until encore-patch has made a list
+    NSArray<NSNumber *> *_sections;             // on screen
+    NSArray<NSDictionary *> *_rows;             // those of them on screen, and in which order
+    NSUInteger _hidden;                         // and how many are left out because they need no patch
     NSDictionary *_working;
+    NSMutableArray<NSMutableDictionary *> *_files;           // apps from IPA files that are not in that list yet: "id", "name", "says"
     NSMutableDictionary<NSString *, NSDate *> *_asked;      // and when
+    NSMutableSet<NSString *> *_stopping;        // those of them that are to be stopped
+    NSMutableDictionary<NSString *, NSNumber *> *_deleting;      // and whether iOS has deleted them
     NSCache<NSString *, UIImage *> *_icons;
-    UISwitch *_switch, *_updates;
+    UISwitch *_switch, *_updates, *_hide;
+    UISearchController *_search;
     UIButton *_decryptDay;                      // a menu with the three choices
     NSMutableSet<NSString *> *_offered;         // exported files the share sheet was opened for
     DownloadVC *_download;
@@ -1095,12 +1134,12 @@ static NSString *const kClear = @"logs";    // a request without an app
     BOOL _exporting;
 }
 - (instancetype)init {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) { _asked = [NSMutableDictionary dictionary]; _icons = [NSCache new]; _offered = [NSMutableSet set]; }
+    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) { _asked = [NSMutableDictionary dictionary]; _icons = [NSCache new]; _offered = [NSMutableSet set]; _files = [NSMutableArray array]; _stopping = [NSMutableSet set]; _deleting = [NSMutableDictionary dictionary]; }
     return self;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.navigationItem.title = _troubleshooting ? EL(@"troubleshooting") : @"Encore Lite";
+    self.navigationItem.title = _part == TabTroubleshooting ? EL(@"troubleshooting") : _part == TabSettings ? EL(@"settings") : @"Encore Lite";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     _switch = [UISwitch new];
     [_switch addTarget:self action:@selector(switched) forControlEvents:UIControlEventValueChanged];
@@ -1109,6 +1148,14 @@ static NSString *const kClear = @"logs";    // a request without an app
     _decryptDay.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     _updates = [UISwitch new];
     [_updates addTarget:self action:@selector(switchedUpdates) forControlEvents:UIControlEventValueChanged];
+    _hide = [UISwitch new];
+    [_hide addTarget:self action:@selector(switchedHiding) forControlEvents:UIControlEventValueChanged];
+    if (_part == TabApps) {
+        _search = [[UISearchController alloc] initWithSearchResultsController:nil];
+        _search.searchResultsUpdater = self; _search.obscuresBackgroundDuringPresentation = NO;
+        _search.searchBar.placeholder = EL(@"apps.search");
+        self.navigationItem.searchController = _search; self.definesPresentationContext = YES;
+    }
 
     UIImageView *mark = [[UIImageView alloc] initWithImage:[[UIImage imageNamed:@"mark"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
     mark.tintColor = UIColor.labelColor; mark.contentMode = UIViewContentModeScaleAspectFit;
@@ -1116,24 +1163,46 @@ static NSString *const kClear = @"logs";    // a request without an app
     version.text = [NSString stringWithFormat:EL(@"version"), packageVersion()];
     version.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]; version.textColor = UIColor.secondaryLabelColor;
     version.textAlignment = NSTextAlignmentCenter;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 124)];
+    UIView *about = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 124)];
     mark.frame = CGRectMake(0, 12, 320, 72); version.frame = CGRectMake(0, 92, 320, 20);
     mark.autoresizingMask = version.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [header addSubview:mark]; [header addSubview:version];
-    if (!_troubleshooting) self.tableView.tableHeaderView = header;
+    [about addSubview:mark]; [about addSubview:version];
+    self.tableView.tableHeaderView = _part == TabSettings ? about : [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 10)];       // without one iOS leaves a larger gap
 
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(resume) name:UIApplicationDidBecomeActiveNotification object:nil];
     [center addObserver:self selector:@selector(pause) name:UIApplicationWillResignActiveNotification object:nil];
-    [center addObserver:self.tableView selector:@selector(reloadData) name:kNewerChanged object:nil];
+    [center addObserver:self selector:@selector(reload) name:kNewerChanged object:nil];
     [self resume];
+}
+// Another tab may have changed a setting.
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self readSettings]; [self reload];
+}
+- (void)readSettings { _switch.on = reportsNewer(); _updates.on = updatesByItself(); _hide.on = hidesNative(); [self showDecryptDay]; }
+- (void)reload {
+    _rows = [self rows];
+    // One without rows would still take some room.
+    NSMutableArray *sections = [NSMutableArray array];
+    for (NSNumber *section in sectionsOf(_part)) if ([self rowsIn:section.integerValue]) [sections addObject:section];
+    _sections = sections;
+    [self.tableView reloadData];
+}
+- (void)updateSearchResultsForSearchController:(UISearchController *)search { [self reload]; }
+- (NSString *)searched { return _search.active ? [_search.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] : @""; }
+// What an alert or sheet is shown from: an open search field is presented itself.
+- (UIViewController *)front {
+    UIViewController *top = _search.active && !_search.beingDismissed ? _search : self.tabBarController ?: self;
+    while (top.presentedViewController && !top.presentedViewController.beingDismissed) top = top.presentedViewController;
+    return top;
 }
 - (void)resume {
     [self pause];
     _timer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
-    _switch.on = reportsNewer(); [self showDecryptDay]; _updates.on = updatesByItself();
-    if (!_troubleshooting && !appList()) askForList();
-    if (_switch.on && !_troubleshooting) [NewerVersions.shared load:NO];
+    [self readSettings];
+    if (_part == TabApps && !appList()) askForList();
+    if (_switch.on && _part == TabApps) [NewerVersions.shared load:NO];
     [self refresh];
 }
 - (void)pause { [_timer invalidate]; _timer = nil; }
@@ -1145,20 +1214,23 @@ static NSString *const kClear = @"logs";    // a request without an app
     if (error) changed = YES;
     if (error.length) [self tell:EL(@"error.operation") because:error];
     _apps = apps; _working = working;
-    if (changed) [self.tableView reloadData];
+    for (NSString *identifier in _stopping.allObjects) if (!_asked[identifier]) { [_stopping removeObject:identifier]; changed = YES; }
+    for (NSString *identifier in _deleting.allKeys) if (_deleting[identifier].boolValue && ![self listed:identifier]) [_deleting removeObjectForKey:identifier];
+    // An installed one is like the others as soon as encore-patch lists it.
+    for (NSMutableDictionary *app in _files.copy) if ([app[@"installed"] boolValue] && ([self listed:app[@"id"]] || !_asked[app[@"id"]])) { [_files removeObject:app]; changed = YES; }
+    if (changed) [self reload];
     [self offerExports];
 }
 - (void)tell:(NSString *)title because:(NSString *)message {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"ok") style:UIAlertActionStyleDefault handler:nil]];
-    UIViewController *top = self.tabBarController ?: self;          // the other tab may be in front
-    [(top.presentedViewController ?: top) presentViewController:alert animated:YES completion:nil];
+    [[self front] presentViewController:alert animated:YES completion:nil];
 }
 - (void)switched {
     NSString *error = setSwitch(kOffFile, _switch.on);
     if (error) { [_switch setOn:reportsNewer() animated:YES]; [self tell:EL(@"error.setting") because:error]; }
     [NewerVersions.shared load:YES];        // also when off: the App Store must not go on offering what it was given before
-    [self.tableView reloadData];
+    [self reload];
 }
 - (void)showDecryptDay {
     const ELDecryptDayMode now = ELDecryptDay();
@@ -1169,7 +1241,7 @@ static NSString *const kClear = @"logs";    // a request without an app
             NSString *error = setDecryptDay((ELDecryptDayMode)mode);
             if (error) [self tell:EL(@"error.setting") because:error];
             [self showDecryptDay];
-            [self.tableView reloadData];
+            [self reload];
         }];
         choice.state = mode == now ? UIMenuElementStateOn : UIMenuElementStateOff;
         [choices addObject:choice];
@@ -1192,20 +1264,147 @@ static NSString *const kClear = @"logs";    // a request without an app
     if (_download.presentingViewController) { [_download start:appID name:name]; return; }
     DownloadVC *download = _download = [DownloadVC new];
     download.modalPresentationStyle = UIModalPresentationFullScreen;
-    void (^present)(void) = ^{ [self presentViewController:download animated:YES completion:^{ [download start:appID name:name]; }]; };
+    void (^present)(void) = ^{ [[self front] presentViewController:download animated:YES completion:^{ [download start:appID name:name]; }]; };
     if (self.presentedViewController) [self dismissViewControllerAnimated:NO completion:present];
     else present();
 }
+// ---- from a file: it is in the list from the start, and what is being done with it is said there
+- (NSDictionary *)listed:(NSString *)identifier {
+    for (NSDictionary *app in _apps) if ([app[@"id"] isEqual:identifier]) return app;
+    return nil;
+}
+// What is being done comes first, then what has to be done.
+- (NSInteger)rank:(NSDictionary *)app {
+    NSString *identifier = app[@"id"], *state = text(app[@"state"]);
+    if ([self fileOf:identifier] || [_working[@"id"] isEqual:identifier]) return 0;
+    if (_asked[identifier]) return 1;
+    return [@[@"failed", @"outdated", @"waiting", @"changed"] containsObject:state] ? 2 : 3;
+}
+- (NSArray<NSDictionary *> *)rows {
+    NSMutableArray<NSDictionary *> *found = [NSMutableArray array];
+    for (NSDictionary *app in _files) if (![self listed:app[@"id"]]) [found addObject:app];
+    [found addObjectsFromArray:_apps ?: @[]];
+    NSString *searched = [self searched]; const BOOL hides = hidesNative(); _hidden = 0;
+    NSMutableArray<NSMutableArray *> *ranks = [NSMutableArray array];
+    for (int i = 0; i < 4; i++) [ranks addObject:[NSMutableArray array]];
+    for (NSDictionary *app in found) {
+        const NSInteger rank = [self rank:app];
+        if (_deleting[app[@"id"]].boolValue) continue;
+        if (hides && rank > 1 && [text(app[@"state"]) isEqual:@"runs"]) { _hidden++; continue; }
+        if (searched.length && [text(app[@"name"]) rangeOfString:searched options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location == NSNotFound) continue;
+        [ranks[rank] addObject:app];
+    }
+    NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
+    for (NSArray *rank in ranks) [rows addObjectsFromArray:rank];
+    return rows;
+}
+- (NSDictionary *)fileOf:(NSString *)identifier {
+    for (NSDictionary *app in _files) if ([app[@"id"] isEqual:identifier]) return app;
+    return nil;
+}
+- (void)chooseFile {
+    UTType *ipa = [UTType typeWithFilenameExtension:@"ipa"];
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:ipa ? @[ipa] : @[UTTypeData]];
+    picker.delegate = self;
+    [[self front] presentViewController:picker animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls { if (urls.firstObject) [self installFile:urls.firstObject]; }
+- (void)drop:(NSMutableDictionary *)app because:(NSString *)error {
+    [_files removeObject:app];
+    [self reload];
+    if (error) [self tell:[NSString stringWithFormat:EL(@"import.failed"), app[@"name"]] because:error];
+}
+// The file is copied first: iOS's installer cannot read it where it is, and the copy is deleted after.
+- (void)installFile:(NSURL *)file {
+    _search.active = NO;            // its row has to be there
+    NSMutableDictionary *app = [@{@"id": NSUUID.UUID.UUIDString, @"name": file.lastPathComponent.stringByDeletingPathExtension ?: @"IPA", @"says": EL(@"import.read"), @"reading": @YES} mutableCopy];
+    NSFileCoordinator *coordinator = app[@"coordinator"] = [NSFileCoordinator new];
+    [_files insertObject:app atIndex:0];
+    [self reload];
+    [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:[_sections indexOfObject:@(SectionApps)]] atScrollPosition:UITableViewScrollPositionTop animated:YES];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *const folder = @"/private/var/tmp/encore-downloads", *copy = [folder stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".ipa"]];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        [fm createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        const BOOL scoped = [file startAccessingSecurityScopedResource];
+        NSError *failed = nil; __block NSError *notCopied = nil; __block BOOL copied = NO;
+        // Also waits for a file that is still in iCloud.
+        [coordinator coordinateReadingItemAtURL:file options:NSFileCoordinatorReadingWithoutChanges error:&failed byAccessor:^(NSURL *readable) {
+            NSError *error = nil;
+            copied = [fm copyItemAtPath:readable.path toPath:copy error:&error]; notCopied = error;
+        }];
+        if (scoped) [file stopAccessingSecurityScopedResource];
+        // What another app handed over is a copy already, and nobody else deletes it.
+        if ([file.URLByDeletingLastPathComponent.path.stringByResolvingSymlinksInPath isEqual:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Inbox"].stringByResolvingSymlinksInPath]) [fm removeItemAtURL:file error:nil];
+        NSString *error = nil; NSDictionary *found = nil;
+        if (!copied) error = [NSString stringWithFormat:EL(@"import.copy"), (failed ?: notCopied).localizedDescription ?: EL(@"install.unknown")];
+        else found = EncoreReadIPA(copy, &error);
+        if (!found) [fm removeItemAtPath:copy error:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [app removeObjectsForKeys:@[@"reading", @"coordinator"]];
+            if (app[@"stopped"]) { [fm removeItemAtPath:copy error:nil]; return; }
+            if (!found) { [self drop:app because:error]; return; }
+            if ([self fileOf:found[@"id"]]) { [fm removeItemAtPath:copy error:nil]; [self drop:app because:EL(@"import.twice")]; return; }
+            app[@"id"] = found[@"id"]; app[@"name"] = found[@"name"];
+            [self confirm:app from:copy found:found];
+        });
+    });
+}
+- (void)confirm:(NSMutableDictionary *)app from:(NSString *)copy found:(NSDictionary<NSString *, NSString *> *)found {
+    app[@"says"] = EL(@"import.waits");
+    if (found[@"installed"]) [_icons setObject:iconOf(found[@"id"]) forKey:found[@"id"]];        // while it is still there
+    [self reload];
+    NSString *title, *message, *go;
+    if (found[@"installed"]) {          // it would take the place of an app with data
+        title = [NSString stringWithFormat:EL(@"import.ask"), found[@"name"]]; go = EL(@"import.replace");
+        message = [NSString stringWithFormat:EL(@"import.replaces"), found[@"installed"], found[@"version"]];
+    } else {
+        title = [NSString stringWithFormat:EL(@"import.new"), found[@"name"]]; go = EL(@"import.install");
+        message = [NSString stringWithFormat:EL(@"import.about"), found[@"version"], found[@"minimum"].length ? found[@"minimum"] : @"?"];
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:go style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self install:app from:copy found:found]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+        [NSFileManager.defaultManager removeItemAtPath:copy error:nil];
+        [self drop:app because:nil];
+    }]];
+    [[self front] presentViewController:alert animated:YES completion:nil];
+}
+- (void)install:(NSMutableDictionary *)app from:(NSString *)copy found:(NSDictionary<NSString *, NSString *> *)found {
+    UIApplication *me = UIApplication.sharedApplication;
+    __block UIBackgroundTaskIdentifier task = [me beginBackgroundTaskWithExpirationHandler:^{ [me endBackgroundTask:task]; task = UIBackgroundTaskInvalid; }];
+    app[@"says"] = EL(@"install.start");
+    [self reload];
+    EncoreInstallIPA(copy, found[@"item"], found[@"item"] ? found[@"name"] : nil, YES, stateFolder(), ^(NSString *message) {
+        app[@"says"] = message;
+        [self reload];
+    }, ^(NSString *error) {
+        // Asked for, it comes before patched apps that wait for an update, and also if it was left alone until now.
+        if (!error) error = ask(app[@"id"], @"adapt");
+        if (error) [self drop:app because:error];
+        else {
+            self->_asked[app[@"id"]] = NSDate.date; app[@"installed"] = @YES;
+            [self->_icons removeObjectForKey:app[@"id"]];
+            [self refresh]; [self reload];
+        }
+        if (task != UIBackgroundTaskInvalid) [me endBackgroundTask:task];
+    });
+}
+- (void)switchedHiding { [NSUserDefaults.standardUserDefaults setBool:!_hide.on forKey:kShowNative]; }
 - (void)switchedUpdates {
     NSString *error = setSwitch(manualFile(), _updates.on);
     if (error) { [_updates setOn:updatesByItself() animated:YES]; [self tell:EL(@"error.setting") because:error]; }
-    [self.tableView reloadData];
+    [self reload];
 }
 
 // What a row says about an app.
 - (NSString *)describe:(NSDictionary *)app color:(UIColor **)color {
     NSString *identifier = app[@"id"], *state = text(app[@"state"]);
     *color = UIColor.secondaryLabelColor;
+    NSDictionary *file = [self fileOf:identifier];
+    if (_deleting[identifier]) return EL(@"delete.now");
+    if ([_stopping containsObject:identifier]) return [_working[@"id"] isEqual:identifier] ? EL(@"stop.now") : EL(@"stop.queued");
+    if (file && ![file[@"installed"] boolValue]) return file[@"says"];
     if ([_working[@"id"] isEqual:identifier]) {
         NSString *step = text(_working[@"step"]);
         if ([step isEqual:@"Updating"]) return EL(@"step.updating");
@@ -1224,27 +1423,49 @@ static NSString *const kClear = @"logs";    // a request without an app
     if ([state isEqual:@"outdated"]) {
         const BOOL failed = app[@"reason"] != nil;
         *color = failed ? UIColor.systemRedColor : UIColor.systemOrangeColor;
-        return failed ? EL(@"status.updateFailed") : _updates.on ? EL(@"status.updateWaiting") : EL(@"status.updateAvailable");
+        return failed ? EL(@"status.updateFailed") : _updates.on && ![app[@"left"] boolValue] ? EL(@"status.updateWaiting") : EL(@"status.updateAvailable");
     }
     if ([state isEqual:@"failed"]) { *color = UIColor.systemRedColor; return [NSString stringWithFormat:EL(@"status.failed"), ELReason(text(app[@"reason"]))]; }
     if ([state isEqual:@"changed"]) { *color = UIColor.systemOrangeColor; return EL(@"status.changed"); }
     return @{@"waiting": EL(@"status.waiting"), @"restored": EL(@"status.restored"), @"elsewhere": EL(@"status.elsewhere"), @"runs": EL(@"status.runs"),
              @"unsupported": [NSString stringWithFormat:EL(@"status.unsupported"), text(app[@"minimum"])]}[state] ?: EL(@"status.unreadable");
 }
-- (NSInteger)kind:(NSInteger)section { return _troubleshooting ? kFirstOther + section : section; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _troubleshooting ? SectionCount - kFirstOther : kFirstOther; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionDecryptDay ? hasDecryptDay() : section == SectionUpdates ? (_updates.on ? 1 : 2) : section == SectionApps ? MAX((NSInteger)_apps.count, 1) : section == SectionLogs ? 4 : section == SectionNewer ? 1 + _switch.on : 1; }
-// A section without rows takes no room.
-- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)index { return ![self tableView:table numberOfRowsInSection:index] ? CGFLOAT_MIN : UITableViewAutomaticDimension; }
-- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)index { return ![self tableView:table numberOfRowsInSection:index] ? CGFLOAT_MIN : UITableViewAutomaticDimension; }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionApps ? EL(@"apps") : section == SectionFiles ? EL(@"files") : section == SectionLogs ? EL(@"logs") : nil; }
+- (NSInteger)kind:(NSInteger)section { return _sections[section].integerValue; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return _sections.count; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)index { return [self rowsIn:[self kind:index]]; }
+- (NSInteger)rowsIn:(NSInteger)section {
+    if (_search.active && section != SectionApps) return 0;
+    switch (section) {
+        case SectionOff: return !_switch.on;
+        case SectionUpdateAll: return !_updates.on && [self updatable].count;
+        case SectionNewer: return _switch.on;
+        case SectionApps: return MAX((NSInteger)_rows.count, 1);
+        case SectionDecryptDay: return hasDecryptDay();
+        case SectionFiles: return 2;
+        case SectionLogs: return 4;
+        default: return 1;
+    }
+}
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)index {
+    const NSInteger section = [self kind:index];
+    // Above the button that is for the list, if there is one.
+    if (section == SectionUpdateAll || (section == SectionApps && ![_sections containsObject:@(SectionUpdateAll)])) return _search.active ? nil : EL(@"apps");
+    return section == SectionFiles ? EL(@"files") : section == SectionLogs ? EL(@"logs") : nil;
+}
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)index {
     const NSInteger section = [self kind:index];
     if (section == SectionLogs) return EL(@"logs.hint");
-    if (section == SectionNewer) return !_switch.on ? nil : EL(@"newer.hint");
-    if (section == SectionFiles) return nil;
-    if (section == SectionApps) return _apps.count ? EL(@"apps.hint") : nil;
-    if (section == SectionDecryptDay) return !hasDecryptDay() ? nil : @[[NSString stringWithFormat:EL(@"store.downloads.off"), ELSystemName()], EL(@"store.downloads.newest.hint"), EL(@"store.downloads.on")][ELDecryptDay()];
+    if (section == SectionNewer) return EL(@"newer.hint");
+    if (section == SectionFiles || section == SectionUpdateAll) return nil;
+    if (section == SectionOff) return EL(@"store.off.hint");
+    if (section == SectionFile) return EL(@"import.hint");
+    if (section == SectionHide) return EL(@"native.hint");
+    if (section == SectionApps) {
+        NSString *hint = _rows.count && !_search.active ? EL(@"apps.hint") : @"";
+        if (_hidden && !_search.active) hint = [NSString stringWithFormat:@"%@%@%@", hint, hint.length ? @"\n" : @"", _hidden == 1 ? EL(@"native.one") : [NSString stringWithFormat:EL(@"native.many"), (unsigned long)_hidden]];
+        return hint.length ? hint : nil;
+    }
+    if (section == SectionDecryptDay) return @[[NSString stringWithFormat:EL(@"store.downloads.off"), ELSystemName()], EL(@"store.downloads.newest.hint"), EL(@"store.downloads.on")][ELDecryptDay()];
     if (section == SectionUpdates) return _updates.on ? EL(@"updates.on")
         : EL(@"updates.off");
     return _switch.on ? EL(@"store.enabled")
@@ -1258,18 +1479,30 @@ static NSString *const kClear = @"logs";    // a request without an app
     if (kind == SectionSwitch) {
         content.text = EL(@"store.compatibility");
         cell.accessoryView = _switch;
+    } else if (kind == SectionOff) {
+        content.text = EL(@"store.off");
+        content.image = [UIImage systemImageNamed:@"exclamationmark.triangle.fill"]; content.imageProperties.tintColor = UIColor.systemOrangeColor;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if (kind == SectionHide) {
+        content.text = EL(@"native");
+        cell.accessoryView = _hide;
     } else if (kind == SectionDecryptDay) {
         content.text = EL(@"store.downloads");
         cell.accessoryView = _decryptDay;
-    } else if (kind == SectionUpdates && at.row == 1) {
-        const NSUInteger count = [self updatable].count;
-        content.text = count ? [NSString stringWithFormat:EL(@"updates.all.count"), (unsigned long)count] : EL(@"updates.all");
-        content.textProperties.color = count ? self.view.tintColor : UIColor.secondaryLabelColor;
-        if (count) cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if (kind == SectionFile) {
+        content.text = EL(@"import");
+        content.textProperties.numberOfLines = 1; content.textProperties.adjustsFontSizeToFitWidth = YES; content.textProperties.minimumScaleFactor = 0.7;
+        content.textProperties.color = self.view.tintColor;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if (kind == SectionUpdateAll) {
+        content.text = [NSString stringWithFormat:EL(@"updates.all.count"), (unsigned long)[self updatable].count];
+        content.textProperties.color = self.view.tintColor;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionUpdates) {
         content.text = EL(@"updates");
         cell.accessoryView = _updates;
-    } else if (kind == SectionNewer && at.row == _switch.on) {
+    } else if (kind == SectionFiles && at.row == 1) {
         content = [UIListContentConfiguration valueCellConfiguration];
         content.text = EL(@"versions"); content.secondaryText = [NSString stringWithFormat:@"%lu", (unsigned long)VersionsController.updated.count];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -1302,20 +1535,20 @@ static NSString *const kClear = @"logs";    // a request without an app
         content.text = _exporting ? EL(@"logs.collecting") : EL(@"logs.export");
         content.textProperties.color = _exporting ? UIColor.secondaryLabelColor : self.view.tintColor;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    } else if (!_apps.count) {
-        content.text = _apps ? EL(@"apps.empty") : EL(@"apps.searching");
+    } else if (!_rows.count) {
+        content.text = [self searched].length ? EL(@"apps.notFound") : _apps ? EL(@"apps.empty") : EL(@"apps.searching");
         content.textProperties.color = UIColor.secondaryLabelColor;
     } else {
-        NSDictionary *app = _apps[at.row]; NSString *identifier = app[@"id"]; UIColor *color;
+        NSDictionary *app = _rows[at.row]; NSString *identifier = app[@"id"]; UIColor *color;
         content.text = app[@"name"];
         content.secondaryText = [self describe:app color:&color];
         content.secondaryTextProperties.color = color; content.secondaryTextProperties.numberOfLines = 2;
         UIImage *icon = [_icons objectForKey:identifier];
-        if (!icon) [_icons setObject:(icon = iconOf(identifier)) forKey:identifier];
-        content.image = icon;
+        if (!icon && ![self fileOf:identifier]) [_icons setObject:(icon = iconOf(identifier)) forKey:identifier];
+        content.image = icon ?: noIcon();
         content.imageProperties.maximumSize = content.imageProperties.reservedLayoutSize = CGSizeMake(36, 36);
         content.imageProperties.tintColor = UIColor.tertiaryLabelColor;
-        if ([_working[@"id"] isEqual:identifier] || _asked[identifier]) {
+        if ([_working[@"id"] isEqual:identifier] || _asked[identifier] || [self fileOf:identifier]) {
             UIActivityIndicatorView *busy = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
             [busy startAnimating]; cell.accessoryView = busy;
         } else cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -1328,13 +1561,18 @@ static NSString *const kClear = @"logs";    // a request without an app
     UITableViewCell *cell = [table cellForRowAtIndexPath:at];
     const NSInteger kind = [self kind:at.section];
     if (kind == SectionLogs && at.row == 0) [self.navigationController pushViewController:[LogController new] animated:YES];
-    if (kind == SectionNewer) [self.navigationController pushViewController:at.row == _switch.on ? [VersionsController new] : [NewerController new] animated:YES];
-    if (kind == SectionFiles) [self.navigationController pushViewController:[StoredController new] animated:YES];
+    if (kind == SectionNewer) [self.navigationController pushViewController:[NewerController new] animated:YES];
+    if (kind == SectionFile) [self chooseFile];
+    if (kind == SectionOff) self.tabBarController.selectedIndex = TabSettings;
+    if (kind == SectionFiles) [self.navigationController pushViewController:at.row == 1 ? [VersionsController new] : [StoredController new] animated:YES];
     if (kind == SectionLogs && at.row == 1) [self.navigationController pushViewController:[CrashController new] animated:YES];
     if (kind == SectionLogs && at.row == 2 && !_exporting) [self exportFrom:cell];
     if (kind == SectionLogs && at.row == 3 && !_asked[kClear]) [self confirmClearing];
-    if (kind == SectionUpdates && at.row == 1 && [self updatable].count) [self confirmUpdatingAll];
-    if (kind == SectionApps && _apps.count) [self choose:_apps[at.row] from:cell];
+    if (kind == SectionUpdateAll && [self updatable].count) [self confirmUpdatingAll];
+    if (kind == SectionApps && (NSUInteger)at.row < _rows.count) {
+        NSDictionary *app = _rows[at.row];
+        [self choose:app from:cell];
+    }
 }
 
 // The apps with an older patch that have not been asked about yet, one whose update failed among them.
@@ -1342,7 +1580,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     NSMutableArray<NSString *> *found = [NSMutableArray array];
     for (NSDictionary *app in _apps) {
         NSString *identifier = app[@"id"];
-        if ([text(app[@"state"]) isEqual:@"outdated"] && !_asked[identifier] && ![_working[@"id"] isEqual:identifier]) [found addObject:identifier];
+        if ([text(app[@"state"]) isEqual:@"outdated"] && !_asked[identifier] && !_deleting[identifier] && ![_working[@"id"] isEqual:identifier]) [found addObject:identifier];
     }
     return found;
 }
@@ -1354,7 +1592,7 @@ static NSString *const kClear = @"logs";    // a request without an app
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"updates.all.confirm") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self updateAll]; }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [[self front] presentViewController:alert animated:YES completion:nil];
 }
 // encore-patch takes the requests one after the other.
 - (void)updateAll {
@@ -1364,12 +1602,13 @@ static NSString *const kClear = @"logs";    // a request without an app
         if (error) { [self tell:EL(@"error.request") because:error]; break; }
         _asked[identifier] = now;
     }
-    [self.tableView reloadData];
+    [self reload];
 }
 
 - (void)choose:(NSDictionary *)app from:(UIView *)cell {
     NSString *identifier = app[@"id"], *state = text(app[@"state"]); UIColor *color;
-    if ([_working[@"id"] isEqual:identifier] || _asked[identifier]) return;
+    if (_deleting[identifier] || [_stopping containsObject:identifier]) return;
+    if ([self fileOf:identifier] || [_working[@"id"] isEqual:identifier] || _asked[identifier]) { [self chooseStopping:app from:cell]; return; }
     NSMutableString *message = [NSMutableString stringWithFormat:EL(@"apps.version"), text(app[@"version"]), text(app[@"minimum"]), [self describe:app color:&color]];
     if ([app[@"date"] isKindOfClass:NSDate.class])
         [message appendFormat:EL(@"apps.lastPatch"), [NSDateFormatter localizedStringFromDate:app[@"date"] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle]];
@@ -1400,16 +1639,73 @@ static NSString *const kClear = @"logs";    // a request without an app
     // For an app that runs without Encore Lite: nothing to put back, only not to patch it.
     if ([@[@"waiting", @"failed"] containsObject:state])
         [sheet addAction:[UIAlertAction actionWithTitle:EL(@"apps.skip") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:identifier to:@"leave"]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:EL(@"delete.app") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmDeleting:app]; }]];
     [sheet addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = cell; sheet.popoverPresentationController.sourceRect = cell.bounds;
-    [self presentViewController:sheet animated:YES completion:nil];
+    [[self front] presentViewController:sheet animated:YES completion:nil];
+}
+// One that something is being done with, or that waits for its turn.
+- (void)chooseStopping:(NSDictionary *)app from:(UIView *)cell {
+    NSString *identifier = app[@"id"]; UIColor *color;
+    NSMutableDictionary *file = (NSMutableDictionary *)[self fileOf:identifier];
+    const BOOL reading = [file[@"reading"] boolValue], arriving = file && ![file[@"installed"] boolValue], working = [_working[@"id"] isEqual:identifier];
+    const BOOL can = arriving ? reading : !working || [_working[@"stoppable"] boolValue];
+    NSString *what = !can ? arriving ? EL(@"stop.installing") : EL(@"stop.late") : arriving || !working ? nil : [_working[@"keeps"] boolValue] ? EL(@"stop.keeps") : EL(@"stop.leaves");
+    NSString *now = [self describe:app color:&color];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:app[@"name"] message:what ? [NSString stringWithFormat:@"%@\n%@", now, what] : now
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    if (can) [sheet addAction:[UIAlertAction actionWithTitle:EL(@"stop") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        if (!arriving) { [self stop:identifier]; return; }
+        if (![file[@"reading"] boolValue]) return;          // it went on meanwhile, and asks by itself
+        file[@"stopped"] = @YES; [(NSFileCoordinator *)file[@"coordinator"] cancel];
+        [self drop:file because:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = cell; sheet.popoverPresentationController.sourceRect = cell.bounds;
+    [[self front] presentViewController:sheet animated:YES completion:nil];
+}
+- (void)stop:(NSString *)identifier {
+    [self refresh];
+    const BOOL working = [_working[@"id"] isEqual:identifier];
+    if (!working && !_asked[identifier]) return;            // finished meanwhile
+    // One that would not be patched by itself needs no answer: the request is taken back, unless encore-patch has it already.
+    NSString *state = text([self listed:identifier][@"state"]);
+    const BOOL byItself = [state isEqual:@"outdated"] ? _updates.on : ![@[@"runs", @"restored", @"patched"] containsObject:state];
+    if (!working && !byItself && !unlink([kChoices stringByAppendingPathComponent:identifier].fileSystemRepresentation)) {
+        [_asked removeObjectForKey:identifier]; [self reload];
+        return;
+    }
+    [self ask:identifier to:@"stop"];
+    if (_asked[identifier]) [_stopping addObject:identifier];
+    [self reload];
+}
+- (void)confirmDeleting:(NSDictionary *)app {
+    NSString *identifier = app[@"id"];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:EL(@"delete.title"), app[@"name"]]
+        message:EL(@"delete.warning") preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [self refresh];
+        if ([self->_working[@"id"] isEqual:identifier]) { [self tell:[NSString stringWithFormat:EL(@"delete.failed"), app[@"name"]] because:EL(@"delete.busy")]; return; }
+        self->_deleting[identifier] = @NO;
+        [self reload];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString *error = EncoreUninstall(identifier);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (error) { [self->_deleting removeObjectForKey:identifier]; [self tell:[NSString stringWithFormat:EL(@"delete.failed"), app[@"name"]] because:error]; }
+                else { self->_deleting[identifier] = @YES; [self->_icons removeObjectForKey:identifier]; askForList(); }
+                [self reload];
+            });
+        });
+    }]];
+    [[self front] presentViewController:alert animated:YES completion:nil];
 }
 - (void)confirmRestoring:(NSDictionary *)app {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:EL(@"restore.title"), app[@"name"]]
         message:EL(@"restore.warning") preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"restore") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self ask:app[@"id"] to:@"leave"]; }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [[self front] presentViewController:alert animated:YES completion:nil];
 }
 - (void)confirmExporting:(NSDictionary *)app {
     // The libraries of iOS 17 are for one version of it.
@@ -1420,7 +1716,7 @@ static NSString *const kClear = @"logs";    // a request without an app
         message:[NSString stringWithFormat:EL(@"export.hint"), where] preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"export.confirm") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self ask:app[@"id"] to:@"export"]; }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [[self front] presentViewController:alert animated:YES completion:nil];
 }
 // What encore-patch made for this app, if it is still there. It removes such files after a day.
 - (NSString *)exportedFile:(NSString *)identifier {
@@ -1429,7 +1725,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     return [file.stringByDeletingLastPathComponent isEqual:kExports] && !access(file.fileSystemRepresentation, R_OK) ? file : nil;
 }
 - (void)offerExports {
-    if (_troubleshooting || !self.view.window || self.presentedViewController || self.tabBarController.presentedViewController) return;
+    if (_part != TabApps || !self.view.window || self.presentedViewController || self.tabBarController.presentedViewController) return;
     for (NSString *identifier in [NSDictionary dictionaryWithContentsOfFile:stateFile(@"result.plist")]) {
         NSString *file = [self exportedFile:identifier];
         if (!file || [_offered containsObject:file] || _asked[identifier]) continue;
@@ -1445,7 +1741,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     share.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *error) {
         if (completed) unlink(file.fileSystemRepresentation);       // it can have a gigabyte
     };
-    [self presentViewController:share animated:YES completion:nil];
+    [[self front] presentViewController:share animated:YES completion:nil];
 }
 - (void)ask:(NSString *)identifier to:(NSString *)action {
     if ([action isEqual:@"export"]) { NSString *old = [self exportedFile:identifier]; if (old) { unlink(old.fileSystemRepresentation); [_offered removeObject:old]; } }
@@ -1453,7 +1749,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     NSString *error = ask(identifier, action);
     if (error) { [self tell:EL(@"error.request") because:error]; return; }
     _asked[identifier] = now;
-    [self.tableView reloadData];
+    [self reload];
 }
 - (void)confirmClearing {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:EL(@"logs.clear.title")
@@ -1461,14 +1757,14 @@ static NSString *const kClear = @"logs";    // a request without an app
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"logs.clear.confirm") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self ask:kClear to:@"clear-logs"]; }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [[self front] presentViewController:alert animated:YES completion:nil];
 }
 - (void)exportFrom:(UIView *)cell {
-    _exporting = YES; [self.tableView reloadData];
+    _exporting = YES; [self reload];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *url = exportLogs();
         dispatch_async(dispatch_get_main_queue(), ^{
-            self->_exporting = NO; [self.tableView reloadData];
+            self->_exporting = NO; [self reload];
             if (!url) { [self tell:EL(@"logs.export.error") because:nil]; return; }
             UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
             share.popoverPresentationController.sourceView = self.view;
@@ -1476,7 +1772,7 @@ static NSString *const kClear = @"logs";    // a request without an app
             share.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *error) {
                 if (completed || !type) removeZips();       // not when one of several ways was cancelled: the sheet is still there
             };
-            [self presentViewController:share animated:YES completion:nil];
+            [[self front] presentViewController:share animated:YES completion:nil];
         });
     });
 }
@@ -1488,12 +1784,14 @@ static NSString *const kClear = @"logs";    // a request without an app
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    EncoreController *home = [EncoreController new], *help = [EncoreController new]; help.troubleshooting = YES;
-    UINavigationController *first = [[UINavigationController alloc] initWithRootViewController:home];
-    UINavigationController *second = [[UINavigationController alloc] initWithRootViewController:help];
-    first.tabBarItem = [[UITabBarItem alloc] initWithTitle:EL(@"home") image:[UIImage systemImageNamed:@"house"] tag:0];
-    second.tabBarItem = [[UITabBarItem alloc] initWithTitle:EL(@"troubleshooting") image:[UIImage systemImageNamed:@"wrench.and.screwdriver"] tag:1];
-    UITabBarController *tabs = [UITabBarController new]; tabs.viewControllers = @[first, second];
+    NSArray *names = @[EL(@"tab.apps"), EL(@"troubleshooting"), EL(@"settings")], *images = @[@"square.grid.2x2", @"wrench.and.screwdriver", @"gearshape"];
+    NSMutableArray<UIViewController *> *pages = [NSMutableArray array];
+    for (Tab tab = TabApps; tab <= TabSettings; tab++) {
+        EncoreController *page = [EncoreController new]; page.part = tab;
+        [pages addObject:[[UINavigationController alloc] initWithRootViewController:page]];
+        pages[tab].tabBarItem = [[UITabBarItem alloc] initWithTitle:names[tab] image:[UIImage systemImageNamed:images[tab]] tag:tab];
+    }
+    UITabBarController *tabs = [UITabBarController new]; tabs.viewControllers = pages;
     self.window.rootViewController = tabs;
     [self.window makeKeyAndVisible];
     removeZips();                           // of an export that was cut off
@@ -1506,6 +1804,11 @@ static NSString *const kClear = @"logs";    // a request without an app
     return YES;                             // UIKit calls application:openURL:options: after this for a launch by URL too
 }
 - (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {
+    if (url.isFileURL) {
+        EncoreController *home = [self home];
+        dispatch_async(dispatch_get_main_queue(), ^{ [home installFile:url]; });
+        return YES;
+    }
     if (hasDecryptDay() && [url.scheme.lowercaseString isEqualToString:@"encorelite"] && [url.host.lowercaseString isEqualToString:@"decrypt"]) {
         NSURLComponents *comp = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
         NSString *value = nil, *name = nil;
@@ -1514,21 +1817,19 @@ static NSString *const kClear = @"logs";    // a request without an app
             if ([item.name isEqualToString:@"name"]) name = item.value;
         }
         if (!value.length) value = [url.path stringByRemovingPercentEncoding];
-        UIViewController *root = self.window.rootViewController;
-        // The home screen presents the download, so it has to be the one on screen.
-        if ([root isKindOfClass:UITabBarController.class] && value.length) {
-            UITabBarController *tabs = (UITabBarController *)root; tabs.selectedIndex = 0;
-            root = tabs.viewControllers.firstObject;
-        }
-        if ([root isKindOfClass:UINavigationController.class] && value.length) {
-            [(UINavigationController *)root popToRootViewControllerAnimated:NO];
-            root = ((UINavigationController *)root).viewControllers.firstObject;
-        }
-        if ([root isKindOfClass:EncoreController.class] && value.length) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [(EncoreController *)root startDecryptDownload:value name:name]; });
+        if (value.length) {
+            EncoreController *home = [self home];
+            dispatch_async(dispatch_get_main_queue(), ^{ [home startDecryptDownload:value name:name]; });
         }
     }
     return YES;
+}
+// The list of apps shows both, so it has to be the one on screen.
+- (EncoreController *)home {
+    UITabBarController *tabs = (UITabBarController *)self.window.rootViewController; tabs.selectedIndex = TabApps;
+    UINavigationController *first = tabs.viewControllers.firstObject;
+    [first popToRootViewControllerAnimated:NO];
+    return first.viewControllers.firstObject;
 }
 @end
 

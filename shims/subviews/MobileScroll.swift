@@ -71,7 +71,8 @@ extension View {
     }
     @_silgen_name("$s7SwiftUI4ViewPAAE14contentMargins_3forQr12CoreGraphics7CGFloatV_AA22ContentMarginPlacementVtF")
     public func encoreUniformMargin(_ length: CGFloat, for placement: ContentMarginPlacement) -> some View {
-        modifier(SafeAreaPaddingModifier(edges: placement.indicatorsOnly ? [] : .all, insets: EdgeInsets(top: length, leading: length, bottom: length, trailing: length)))
+        let active: Edge.Set = (placement.indicatorsOnly || encoreShouldSuppressContentMargins(Self.self)) ? [] : .all
+        return modifier(SafeAreaPaddingModifier(edges: active, insets: EdgeInsets(top: length, leading: length, bottom: length, trailing: length)))
     }
     @_silgen_name("$s7SwiftUI4ViewPAAE10onKeyPress_6phases6actionQrAA0E10EquivalentV_AA0eF0V6PhasesVAJ6ResultOAJctF")
     public func encoreKeyWithPhase(_ key: KeyEquivalent, phases: KeyPress.Phases,

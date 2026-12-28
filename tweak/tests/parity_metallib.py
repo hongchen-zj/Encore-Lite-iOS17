@@ -17,16 +17,28 @@ import retarget_metallib  # noqa: E402
 TOOL = ROOT / 'build/tweak/host/encore-patch'
 
 
+def native(data):
+    with tempfile.TemporaryDirectory() as d:
+        given, out = Path(d) / 'in', Path(d) / 'out'
+        given.write_bytes(data)
+        r = subprocess.run([str(TOOL), 'metallib', str(given), str(out)], capture_output=True, text=True)
+        return out.read_bytes() if out.exists() else None, r.stdout[-300:] + r.stderr[-300:]
+
+
 def compare(path):
     data = Path(path).read_bytes()
     want, report = retarget_metallib.retarget_bytes(data)
-    with tempfile.TemporaryDirectory() as d:
-        out = Path(d) / 'out'
-        r = subprocess.run([str(TOOL), 'metallib', path, str(out)], capture_output=True, text=True)
-        got = out.read_bytes() if out.exists() else None
+    got, said = native(data)
     if want != got:
         at = next((i for i, (a, b) in enumerate(zip(want or b'', got or b'')) if a != b), None)
-        return path, 'DIFFERENT (python %s, native %s, first at %s) %s' % (want and len(want), got and len(got), at, r.stdout[-300:] + r.stderr[-300:]), 0, 0
+        return path, 'DIFFERENT (python %s, native %s, first at %s) %s' % (want and len(want), got and len(got), at, said), 0, 0
+    if want:                                            # until 0.5.5 it said iOS 16.7: that is done again, and the shaders are the same then
+        old = bytearray(want)
+        old[0x0e:0x10] = b'\x07\0'
+        again = retarget_metallib.retarget_bytes(bytes(old))[0]
+        blobs = [[f.blob for f in retarget_metallib.read_metallib(d).funcs] for d in (want, again or data)]
+        if blobs[0] != blobs[1] or native(bytes(old))[0] != again or native(want)[0]:
+            return path, 'DIFFERENT when it is done again', 0, 0
     return path, 'same' if want else 'same (nothing to convert)', len(report.get('converted', ())), len(report.get('failed', ()))
 
 

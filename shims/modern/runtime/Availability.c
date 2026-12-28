@@ -51,7 +51,8 @@ bool encore_availability_check(uint32_t count, encore_build_version versions[]) 
 
 // The same once more for swift-perception inside another program, whose check serves everything else in there as well. The answer is
 // yes for iOS 17 when the question comes from one of swift-perception's own functions: it points at the type of the registrar it
-// falls back to, or calls withObservationTracking. rewrite_app.py renames the import only in programs that contain the library.
+// falls back to, or calls withObservationTracking. rewrite_app.py renames the import only in programs that contain the library, or
+// SwiftUIIntrospect, or SwiftUI's code for a Section (in_introspect and in_section below).
 typedef struct { const uint8_t *base, *text, *textEnd; struct { uintptr_t from, to; } data[8]; int segments; uintptr_t code, codeEnd; } image_ranges;
 
 static bool ranges_of(uintptr_t address, image_ranges *out) {
@@ -140,21 +141,92 @@ static uintptr_t caller_of(uintptr_t ra, uintptr_t sp) {
     return 0;
 }
 
-__attribute__((used)) static bool perception_check(uint32_t count, encore_build_version versions[], uintptr_t sp, uintptr_t ra) {
+static const uint32_t *called(const uint32_t *at) { return at + ((int32_t)(*at << 6) >> 6); }      // by a BL
+static bool calls(uint32_t i) { return (i & 0xFC000000) == 0x94000000; }
+
+// Whether `address` is where SwiftUIIntrospect's version check goes on after asking for the second time. All its versions share one function:
+// 0 if the next iOS is there, 1 if this one is, 2 if neither (0 cbnz over cinc). An app for iOS 17 names iOS 17 and later only, so on
+// iOS 16 it would find no view at all (issue 94). The shape is exact, because other code asks twice in a row as well: it is once in
+// each of Grok, Element X, Bloomnote and SwiftUIIntrospect.framework, and in no program without the library.
+static bool in_introspect(uintptr_t address) {
+    image_ranges r;
+    if ((address & 3) || !ranges_of(address, &r)) return false;
+    const uint32_t *pc = (const uint32_t *)address, *after = NULL;
+    if (address < r.code + 40 || address + 16 > r.codeEnd || !calls(pc[-1])) return false;
+    uint32_t to = 32; bool compares = false, sets = false;
+    for (int i = 0; i < 4 && !after; i++)
+        if ((pc[i] & 0xFFE0FC00) == 0x1A801400 && (pc[i] & 31) == (pc[i] >> 5 & 31) && (pc[i] & 31) == (pc[i] >> 16 & 31)) { after = pc + i + 1; to = pc[i] & 31; }     // cinc to, to, eq
+    if (!after) return false;
+    for (const uint32_t *p = pc; p < after - 1; p++) { compares |= *p == 0x7100001F; sets |= *p == (0x52800020 | to); }        // cmp w0, #0; mov to, #1
+    if (!compares || !sets) return false;
+    for (const uint32_t *p = pc - 2; p >= pc - 9; p--) {
+        if (!calls(*p)) continue;
+        if (called(p) != called(pc - 1)) return false;
+        for (const uint32_t *q = p + 1; q < p + 4; q++)
+            if ((*q & 0xFF00001F) == 0x35000000 && q + ((int32_t)(*q << 8) >> 13) == after) return true;                       // cbnz w0, after
+        return false;
+    }
+    return false;
+}
+
+#ifndef ENCORE_MODERN
+#define CREATE "6create10isExpanded7content6header6footerACyxq_q0_GAA7BindingVySbGSg_q_xq0_tFZ"
+extern const char newestCreate __asm__("_$s7SwiftUI7SectionV" CREATE), expandedCreate __asm__("_$s7EncoreX7SectionV" CREATE), expandedType __asm__("_$s7EncoreX7SectionVMa");
+// Whether `address` is in SwiftUI's own code for making a Section, which newer SDKs compile into the app: with iOS 26's function, or with the
+// four fields of iOS 17, or with the three before. Unoptimized code asks for the version although the app needs iOS 18. WeakAvailability.c
+// has given this program the Section with four fields, so three do not fit, and Chrome ended as its menu opened (issues 83, 131 and 141).
+static bool in_section(uintptr_t address) {
+    enum { FAR = 1024 };
+    image_ranges r;
+    if ((address & 3) || !ranges_of(address, &r)) return false;
+    const uint32_t *first = (const uint32_t *)r.code, *last = (const uint32_t *)r.codeEnd, *at = (const uint32_t *)address, *from = at;
+    bool creates = false, expanded = false;
+    while (from > first && at - from < FAR && !(begins(*from) && leaves(from[-1]))) from--;
+    for (const uint32_t *p = from; p < last && p - at < FAR && !(p > at && begins(*p) && leaves(p[-1])); p++) {
+        if (!calls(*p)) continue;
+        const uint32_t *stub = called(p);
+        if (!in_text(&r, (uintptr_t)stub) || (stub[0] & 0x9F00001F) != 0x90000010 || (stub[1] & 0xFFC003FF) != 0xF9400210) continue;
+        const uintptr_t slot = page_of(stub[0], (uintptr_t)stub) + ((stub[1] >> 10 & 0xFFF) << 3);
+        if (!in_data(&r, slot, 8)) continue;
+        const void *function = *(const void *const *)slot;
+        creates |= function == &newestCreate || function == &expandedCreate;
+        expanded |= function == &expandedType;
+    }
+    return creates && expanded;
+}
+#undef CREATE
+#else
+static bool in_section(uintptr_t address) { (void)address; return false; }
+#endif
+
+// Unoptimized Swift asks through a function that only passes the question on. Then it is its caller that matters.
+static bool passes_on(uintptr_t address) {
+    image_ranges r;
+    if ((address & 3) || !ranges_of(address, &r) || address < r.code + 64 || address + 32 > r.codeEnd) return false;
+    const uint32_t *at = (const uint32_t *)address; int back = 2;
+    while (back <= 16 && at[-back] != 0xA9BF7BFD && !calls(at[-back]) && !leaves(at[-back])) back++;                           // stp x29, x30, [sp, #-16]!
+    if (back > 16 || at[-back] != 0xA9BF7BFD || at[1 - back] != 0x910003FD) return false;                                       // mov x29, sp
+    for (int i = 0; i < 8 && !calls(at[i]); i++) if (at[i] == 0xD65F03C0) return true;
+    return false;
+}
+
+__attribute__((used)) static bool perception_check(uint32_t count, encore_build_version versions[], uintptr_t sp, uintptr_t ra, const uintptr_t *fp) {
     if (_availability_version_check(count, versions)) return true;
     static dispatch_once_t once;
     dispatch_once_f(&once, NULL, read_minimum);
     if (count != 1 || versions[0].platform != PLATFORM_IOS || versions[0].version >> 16 != 17 || versions[0].version > minimum) return false;
-    const uintptr_t caller = caller_of(ra, sp);
+    uintptr_t caller = caller_of(ra, sp);
+    if (caller && fp && !((uintptr_t)fp & 7) && passes_on(caller)) caller = fp[1];         // the function asked keeps the frame pointer as it is
     static _Atomic uintptr_t known[256];                                // return address, and the answer in its lowest bit
     _Atomic uintptr_t *entry = &known[((caller ^ ra) >> 2) % 256];
     const uintptr_t key = caller ? caller : ra, seen = atomic_load_explicit(entry, memory_order_relaxed);
     if ((seen & ~(uintptr_t)1) == key) return seen & 1;
-    const bool yes = in_perception(ra) || (caller && in_perception(caller));
+    bool yes = in_perception(ra) || (caller && in_perception(caller));
+    if (!yes && versions[0].version == 0x110000) yes = in_introspect(ra) || (caller && (in_introspect(caller) || in_section(caller)));
     atomic_store_explicit(entry, key | yes, memory_order_relaxed);
     return yes;
 }
 __attribute__((naked, visibility("default"), used))
 bool encore_perception_check(uint32_t count, encore_build_version versions[]) {
-    __asm__("mov x2, sp\n\tmov x3, x30\n\tb _perception_check");
+    __asm__("mov x2, sp\n\tmov x3, x30\n\tmov x4, x29\n\tb _perception_check");
 }

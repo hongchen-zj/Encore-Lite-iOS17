@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Only extension rewrites should log a bounded list of missing system functions."""
+"""The log names the functions that got a stand-in, and those that nothing provides, of the app and of its extensions (issues 69 and 132)."""
 from pathlib import Path
 import re
 import shutil
@@ -20,7 +20,7 @@ def test(work):
     extension.mkdir(parents=True)
     for name in ('forced.txt', 'catalog.tsv', 'split-overlays.txt'):
         (work / name).write_text('')
-    names = ['_$s7SwiftUI6test%02dyyF' % i for i in range(40)]
+    names = ['_$s7SwiftUI6test%03dyyF' % i for i in range(300)]
     declarations = ''.join(f'void f{i}(void) __asm__("{name}");' for i, name in enumerate(names))
     build(work / 'system.dylib', '/System/Library/Frameworks/SwiftUI.framework/SwiftUI',
           declarations + ''.join(f'void f{i}(void) {{}}' for i in range(len(names))))
@@ -33,13 +33,15 @@ def test(work):
     result = subprocess.run([TOOL, 'rewrite', app, work / 'output', work, work / 'compat.dylib',
                              '--tbds', work, '--findings', findings], text=True, capture_output=True, check=True)
     log = result.stdout + result.stderr
-    assert log.count('40 stand-ins') == 2, log[:400]
-    seen = re.findall(r'stand-in: (\S+)', log)
-    assert len(seen) == len(set(seen)) == 32 and set(seen) <= set(names), log[:400]
+    assert log.count('300 stand-ins') == 2, log[:400]
+    for kind in ('stand-in', 'nothing provides'):
+        parts = [re.findall(kind + r': (\S+)', part) for part in log.split('300 stand-ins')[1:]]
+        for seen in parts:                                  # no more than the log can take
+            assert len(seen) == len(set(seen)) == 250 and set(seen) <= set(names), (kind, len(seen))
     assert (work / 'output/Main').read_bytes() == (work / 'output/PlugIns/Example.appex/Example').read_bytes()
 
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         test(Path(tmp))
-    print('Extension stand-in reporting passed')
+    print('Stand-in reporting passed')

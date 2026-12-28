@@ -8,6 +8,6 @@ remove)
     done
     uicache -a 2>/dev/null ;;
 purge)
-    rm -rf @STATE@ ;;
+    rm -rf @STATE@ @ROOT@/var/lib/encore-lite ;;
 esac
 exit 0

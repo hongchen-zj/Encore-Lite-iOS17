@@ -7,7 +7,7 @@
 iOS 16 compiles AIR 2.5 / MSL 3.0 only, and its compiler is built on an old LLVM: the rewritten bitcode must be readable by that
 LLVM and must not use anything it lacks. A library is converted function by function; for every function this
 
-  * sets the triple (air64-apple-ios16.7.0), the VERS tag, the library header version and a fresh UUID; relocates the absolute
+  * sets the triple (air64-apple-ios16.0.0), the VERS tag, the library header version and a fresh UUID; relocates the absolute
     tail offsets (HDYN/RLST) and pads every function blob to 16 bytes, recomputing each HASH;
   * rewrites air.version / air.language_version to 2.5.0 / Metal 3.0.0 (iOS 16 checks them when it specializes function constants);
   * drops attributes the old reader does not know (noundef, nofree, nosync, mustprogress, willreturn, memory(...), string attrs) together
@@ -1199,26 +1199,30 @@ def convert_blob(blob, opts):
 # ======================================================================
 TARGET_AIR = (2, 5)
 TARGET_LANG = (3, 0)
-TARGET_TRIPLE = 'air64-apple-ios16.7.0'
+TARGET_TRIPLE = 'air64-apple-ios16.0.0'
 DEFAULT_PASSES = dict(triple=TARGET_TRIPLE, attrs=True, poison=True, kinds=True, samplers=True, unops=True, versions=True)
 
-def function_needs_conversion(func):
+def function_needs_conversion(func, ours=False):
+    """`ours`: until 0.5.5 this wrote iOS 16.7, which an older 16 refuses (issue 91). Those are done again."""
     air_major, air_minor, lang_major, lang_minor = struct.unpack('<HHHH', func.tags[b'VERS'])
-    return (air_major, air_minor) > TARGET_AIR or (lang_major, lang_minor) > TARGET_LANG
+    air, lang = (air_major, air_minor), (lang_major, lang_minor)
+    return air > TARGET_AIR or lang > TARGET_LANG or (ours and air == TARGET_AIR and lang == TARGET_LANG)
 
 def retarget_bytes(data, passes=DEFAULT_PASSES):
     """Convert one metallib. Returns (new bytes or None when nothing needed converting, report dict)."""
     if data[:4] != b'MTLB': return None, {'skipped': 'not a plain metallib'}
     L = read_metallib(data)
     report = {'converted': [], 'kept': [], 'failed': []}
+    ours = struct.unpack_from('<HH', L.hdr, 0x0c) == (16, 7)
     for f in L.funcs:
-        if not function_needs_conversion(f):
+        if not function_needs_conversion(f, ours):
             report['kept'].append(f.name); continue
         if b'realitykit' in f.blob:
             # Calls RealityKit shader API that iOS 16 lacks: it cannot compile, so leave it for MetalVersions to refuse.
             report['failed'].append((f.name, 'uses realitykit symbols iOS 16 does not have')); continue
         try:
-            f.blob, _ = convert_blob(f.blob, passes)
+            again = ours and not function_needs_conversion(f)               # converted by us before: only the triple is wrong
+            f.blob, _ = convert_blob(f.blob, dict.fromkeys(passes, False) | {'triple': passes['triple']} if again else passes)
         except (Unconvertible, ValueError, AssertionError, KeyError, IndexError, StopIteration) as e:
             report['failed'].append((f.name, '%s: %s' % (type(e).__name__, e))); continue
         f.tags[b'VERS'] = struct.pack('<HHHH', TARGET_AIR[0], TARGET_AIR[1], TARGET_LANG[0], TARGET_LANG[1])
@@ -1227,7 +1231,7 @@ def retarget_bytes(data, passes=DEFAULT_PASSES):
     L.new_uuid = True
     major, minor = struct.unpack_from('<HH', L.hdr, 0x0c)
     struct.pack_into('<H', L.hdr, 8, 7)                  # AIR 2.5 library
-    struct.pack_into('<HH', L.hdr, 0x0c, 16, 7)          # built for iOS 16.7
+    struct.pack_into('<HH', L.hdr, 0x0c, 16, 0)          # built for iOS 16.0
     return write_metallib(L), report
 
 def verify(data):

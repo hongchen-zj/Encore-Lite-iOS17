@@ -36,6 +36,7 @@ CLIENTS = {'control-widget': 'widgets/ControlWidget.swift',
            'async-errors': 'mobile/AsyncErrors.swift', 'sort-paths': 'mobile/SortPaths.swift',
            'set-attributes': 'mobile/SetAttributes.swift',
            'url-parts': 'mobile/URLParts.swift', 'system-url-parts': 'mobile/URLParts.swift',
+           'margins': 'mobile/ContentMargins.swift',
            'plots': 'mobile/Plots.swift', 'sync-engine': 'mobile/SyncEngine.swift', 'shortcuts': 'intents/Shortcuts.swift'}
 
 
@@ -50,7 +51,7 @@ def build(work, name, sdk, symbols, link):
     if name == 'older-section':
         cc[cc.index('arm64-apple-ios18.0-macabi')] = 'arm64-apple-ios16.3-macabi'
     if name in ('control-widget', 'hosting-layout', 'update-link', 'controls', 'weak-controls', 'intent-widget', 'lazy-lifetime', 'anchors', 'observed', 'visibility', 'scroll', 'animation', 'scene', 'traits', 'section',
-                'encore-section', 'older-section', 'weak-configuration', 'plots'):
+                'encore-section', 'older-section', 'weak-configuration', 'plots', 'margins'):
         support = sdk / 'System/iOSSupport'
         cc += ['-F', support / 'System/Library/Frameworks', '-I', support / 'usr/include']
     if name == 'weak-configuration':
@@ -155,6 +156,11 @@ def build(work, name, sdk, symbols, link):
     if name == 'anchors':
         if len([s for s in selected if '19defaultScrollAnchor' in s]) != 4:
             raise ValueError('Expected both defaultScrollAnchor methods and their opaque descriptors')
+    if name == 'margins':
+        selected |= {s for s in imports if 'PickerSelectionBehaviorV10continuous' in s}       # not in the catalog of the SDK
+        for part in ('14contentMargins', '19containerBackground', 'SelectionBehaviorV10continuous'):
+            if not any(part in s for s in selected):
+                raise ValueError('Expected the client to use ' + part)
     if name == 'async-errors':
         for part in ('Scs8IteratorV4next9isolation', 'Scg8IteratorV4next9isolation'):
             if not any(part in s for s in selected):

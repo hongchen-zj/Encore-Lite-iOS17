@@ -100,6 +100,11 @@ def data_files():
     return data
 
 
+def host(jailbreak):
+    """encore-patch for the tests on the Mac: as on a rootful jailbreak, and as on a rootless one (1)."""
+    run('clang++', '-std=c++17', '-fobjc-arc', '-DENCORE_JAILBREAK=%d' % jailbreak, *PATCHER, *FLAGS, '-o', OUT / 'host' / ('encore-patch' + '-rootless' * jailbreak))
+
+
 def side_by_side(library):
     """A copy that finds EncoreApps16 in its own folder, for the libraries that are copied into apps (rootless)."""
     out = OUT / 'device/embedded' / library.name
@@ -223,12 +228,13 @@ def main():
     (OUT / 'host').mkdir(parents=True, exist_ok=True)
     data = data_files()
     if '--host' in sys.argv:
-        run('clang++', '-std=c++17', '-fobjc-arc', *PATCHER, *FLAGS, '-o', OUT / 'host/encore-patch')
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(host, (0, 1)))
         return
     run('bash', str(ROOT / 'scripts/build_decrypt_helper.sh'))      # always: 0.4.0 and 0.4.1 had one whose source was never committed
     run('bash', str(HERE / 'app' / 'build_app.sh'))     # the Home Screen control app (one arm64 bundle for every package)
     with ThreadPoolExecutor() as pool:
-        host = pool.submit(run, 'clang++', '-std=c++17', '-fobjc-arc', *PATCHER, *FLAGS, '-o', OUT / 'host/encore-patch')
+        hosts = [pool.submit(host, number) for number in (0, 1)]
         built = {}
         for architecture, (number, root, _embeds, _system) in JAILBREAKS.items():
             built[architecture] = (
@@ -237,7 +243,7 @@ def main():
                 *(pool.submit(device, [HERE / folder / (name + '.m')], '%s/%s.dylib' % (architecture, name), '-dynamiclib', '-install_name',
                               '%s/%s%s.dylib' % (root, TWEAKS, name), *more, architectures=('arm64', 'arm64e'))
                   for folder, name, more in (('installer', 'EncoreInstaller', ()), ('launch', 'EncoreLaunch', ()), ('cellular', 'EncoreCellular', ()), ('store', 'EncoreStore', (*UIKIT, '-framework', 'QuartzCore')))))
-        host.result()
+        for one in hosts: one.result()
         for architecture, (patcher, installer, launch, cellular, store) in built.items():
             files = components(JAILBREAKS[architecture], patcher.result(), installer.result(), launch.result(), store.result(), cellular.result(), data)
             out = package(architecture, files)

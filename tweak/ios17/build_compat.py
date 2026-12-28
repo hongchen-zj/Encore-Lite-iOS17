@@ -87,6 +87,11 @@ MODULES = [
     ('EncoreNfc17', ['../tweak/ios17/compat/Nfc17.swift'], 'CoreNFC', []),
     ('EncoreNfcScene17', ['../tweak/ios17/compat/NfcScene17.swift'], '_CoreNFC_UIKit', []),
     ('Encore17', ['../tweak/ios17/compat/Encore17.swift'], None, []),
+    ('EncoreSwift26', ['../tweak/ios17/compat/Swift26.swift'], 'Swift', []),
+    ('EncoreSpan', ['../tweak/ios17/compat/Span26.swift'], 'Swift', ['-enable-experimental-feature', 'LifetimeDependence']),
+    ('EncoreObservations', ['../tweak/ios17/compat/Observations26.swift'], 'Observation', []),
+    ('EncoreStoreKit26', ['../tweak/ios17/compat/StoreKit26.swift'], 'StoreKit', []),
+    ('EncoreSmall26', ['../tweak/ios17/compat/Small26.swift'], None, []),
 ]
 # Source -> the types in it that iOS 17.0 has.
 DEDUPED = {
@@ -133,6 +138,7 @@ SALVAGED = [
     ('EncoreStoreKitMore', ['missing/storeui/StoreKitMore.swift'], 'StoreKit', []),
     ('EncoreMapKitMissing', ['missing/swiftui/MapKitContent.swift'], '_MapKit_SwiftUI', []),
     ('EncoreMore17', ['../tweak/ios17/compat/More17.swift'], 'SwiftUI', []),
+    ('EncoreGlass17', ['../tweak/ios17/compat/Glass17.swift'], 'SwiftUI', []),
     ('EncoreWidgets17', ['../tweak/ios17/compat/MoreWidgets17.swift'], 'WidgetKit', []),
     ('EncoreStdlib17', ['missing/runtime/StdlibInternals.swift'], 'Swift', []),
     *(('Encore' + n, ['../tweak/ios17/compat/%s.swift' % n], abi, []) for n, abi in (('Symbols17', 'Symbols'), ('StoreKit17', 'StoreKit'), ('Intents17', 'AppIntents'), ('CoreML17', 'CoreML'), ('Vision17', 'Vision'),
@@ -157,7 +163,7 @@ SALVAGED = [
       ('CoreTransferable', 'CoreTransferable'), ('Codable', 'Swift'), ('WebKitProxies', 'WebKit'), ('PassKitLater', 'PassKit'), ('FileTypes', 'UniformTypeIdentifiers'),
       ('ShazamKit', 'ShazamKit'), ('Contacts', 'Contacts'))),
 ]
-CSOURCES = ['mobile/LocalAuthPolicy.m', 'mobile/ControlTaps.m', 'mobile/SymbolNames.m', 'mobile/ImageAsset.m', 'mobile/NewerInitializers.m', 'mobile/ExecutorCheck.c', 'mobile/HookNotice.c',
+CSOURCES = ['mobile/LocalAuthPolicy.m', 'mobile/ControlTaps.m', 'mobile/SymbolNames.m', 'mobile/ImageAsset.m', 'mobile/NewerInitializers.m', 'mobile/ExecutorCheck.c', 'mobile/HookNotice.c', '../tweak/ios17/compat/System26.m',
             'mobile/TaskLocalValues.c', 'mobile/BNNSGraph.c', 'mobile/MetalVersions.m', 'mobile/RetargetMetallib.cpp', 'mobile/HostHitTest.m', 'mobile/SystemGesture.c', 'missing/swiftui/Popover.c', 'missing/swiftui/Popover.s', '../tweak/ios17/compat/Period17.c', '../tweak/ios17/compat/SwiftDataSystem.c', 'mobile/NewerSystem.c', 'mobile/ActivityKitRequest.s', 'missing/runtime/TaskEntries.c', 'missing/runtime/DeinitOnExecutor.c', 'missing/runtime/StartOnMainActor.c', '../tweak/ios17/compat/Glyph17.m', '../tweak/ios17/compat/WebCredentials17.m',
             'missing/small/ToolPicker.m', 'mobile/AsyncIteratorThunk.s', 'mobile/AsyncIteratorThunkSize.c', '../tweak/ios17/compat/AssociatedWitness17.c', 'mobile/NewerConstants.m', 'mobile/NewerFunctions.m',
             'mobile/MissingFunctions.c', 'mobile/MissingFunctionThunks.s', 'mobile/MissingData.c', 'mobile/MissingClasses.m', 'missing/frameworks/Smaller.c',
@@ -199,6 +205,20 @@ STANDINS = ['_encore_async_stub', '_encore_async_fp_stub']
 def defined_names(path):        # also those that only are another name of something the system has ("I")
     lines = [l.split() for l in subprocess.check_output(['nm', '-g', path], text=True).splitlines()]
     return [w[2] if len(w[0]) == 16 else w[1] for w in lines if len(w) > 1 and w[0] != 'U' and (len(w[0]) == 16 or w[0] == 'I')]
+
+
+def enumerated(run, objects):         # compat/Enumerated26.swift
+    # The SDK has these conformances itself, which leaves no room for others: they are taken out of a copy of its interface.
+    # Swift 6.4 writes Swift::EnumeratedSequence there, and Swift.EnumeratedSequence before.
+    plain = REF.parent / 'swift-plain'; home = plain / 'Swift.swiftmodule'; home.mkdir(parents=True, exist_ok=True)
+    source = Path(mac_sdk.SDK) / 'usr/lib/swift/Swift.swiftmodule/arm64e-apple-ios-macabi.swiftinterface'
+    text, times = re.subn(r'(?m)^extension Swift(?:\.|::)EnumeratedSequence(?: : Swift(?:\.|::)(?:Bidirectional|RandomAccess)?Collection|\.(?:Swift::)?Index)\b[^\n]*\{(?:\n(?!\}).*)*\n\}$', '', source.read_text())
+    if times < 4: return 'Enumerated26', 1, 'error: the SDK has no enumerated collections'
+    if not (home / source.name).exists() or (home / source.name).read_text() != text: (home / source.name).write_text(text)
+    objects['Enumerated26'] = OUT / 'Enumerated26.o'
+    return run('Enumerated26', [*SWIFT, '-I', plain, '-module-cache-path', plain / 'cache', '-Xfrontend', '-disable-implicit-concurrency-module-import',
+                                '-Xfrontend', '-disable-implicit-string-processing-module-import', '-module-name', 'EncoreEnumerated', '-Xfrontend', '-module-abi-name',
+                                '-Xfrontend', 'Swift', '-emit-object', HERE / 'compat/Enumerated26.swift', '-o', objects['Enumerated26']])
 
 
 def pack_names(run, objects):       # compat/PackNames17.cpp with a private copy of Swift's demangler
@@ -268,6 +288,7 @@ def main():
             *(f for v in ('5.9', '6.0', '6.1', '6.2') for f in ('-Xfrontend', '-define-availability', '-Xfrontend', 'SwiftStdlib %s:iOS 17.0' % v)),
             '-emit-object', ROOT / 'scripts/modern/swiftrt/proto/StdlibInternals.swift', *ranges, SHIMS / 'missing/runtime/RangeSetOperations.swift', '-o', objects['RangeSet']]))
         jobs.append(pool.submit(pack_names, run, objects))
+        jobs.append(pool.submit(enumerated, run, objects))
         failed = [(n, e) for n, c, e in (j.result() for j in jobs) if c]
     for name, error in failed:
         print('NOT COMPILED', name, '|', '\n   '.join([l.rsplit('/', 1)[-1] for l in error.splitlines() if 'error:' in l and l[:1] != ' '][:14])[:1800])

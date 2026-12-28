@@ -17,15 +17,16 @@ def table(language):
 
 
 def main():
-    english, chinese = table('en'), table('zh-Hans')
+    english, others = table('en'), {'zh-Hans': (table('zh-Hans'), r'[\u4e00-\u9fff]'), 'vi': (table('vi'), None)}
     keys = {key for source in APP.glob('*.m') for key in re.findall(r'EL\(@"([^"]+)"\)', source.read_text())}
-    for strings in (english, chinese):
+    for strings in (english, *(t for t, _ in others.values())):
         assert keys == strings.keys(), f'Missing or unused keys: {keys ^ strings.keys()}'
-    for key, original in english.items():
-        translation = chinese[key]
-        assert original and re.search(r'[\u4e00-\u9fff]', translation), f'Missing translation: {key}'
-        tokens = r'%(?:l[du]|[@d%])|\n'
-        assert re.findall(tokens, original) == re.findall(tokens, translation), f'Format mismatch: {key}'
+    for language, (strings, letters) in others.items():
+        for key, original in english.items():
+            translation = strings[key]
+            assert original and translation and (not letters or re.search(letters, translation)), f'Missing translation: {language} {key}'
+            tokens = r'%(?:l[du]|[@d%])|\n'
+            assert re.findall(tokens, original) == re.findall(tokens, translation), f'Format mismatch: {language} {key}'
     print(f'{len(keys)} localized strings, matching arguments and line breaks')
 
 

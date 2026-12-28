@@ -8,7 +8,7 @@ cache as ordinary libraries.
 
 There is a package for Sileo at <https://repo.px86.dev>. It adapts apps on the phone, right after the App Store installs them, and
 covers apps that work with iOS 16's own SwiftUI. It comes for rootful, rootless and RootHide jailbreaks, for any chip.
-It can also export an adapted app as an IPA that runs without the package.
+It can also export an adapted app as an IPA that runs without the package, and install and adapt apps from decrypted IPA files.
 See [docs/TWEAK.md](docs/TWEAK.md).
 
 The same package runs apps that require iOS 18 on iOS 17.0 to 17.3.1 with a rootless or RootHide jailbreak: see [docs/IOS17.md](docs/IOS17.md).
@@ -18,7 +18,8 @@ from a fresh checkout. Other workflows still require additional inputs.
 
 ## Limits
 
-Apps that require iOS 26 cannot run, because iOS 16 cannot open their encryption.
+Apps that require iOS 26 cannot run as the App Store delivers them, because iOS 16 and 17 cannot open their encryption. From a decrypted IPA they
+can be installed, but only some of them open.
 
 Known problems: menus with an app's own button style are not drawn in apps listed in `shims/modern/linked-on.txt`, Perplexity's
 widget crashes, and widgets can exceed iOS 16's memory limit.

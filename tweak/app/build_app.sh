@@ -10,7 +10,7 @@ rm -rf "$APP"; mkdir -p "$APP"
 
 clang -target arm64-apple-ios16.0-macabi -isysroot "$SDK" -mcpu=apple-a9 -fobjc-arc -O2 -Wall \
   -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -isystem "$SDK/System/iOSSupport/usr/include" \
-  -framework UIKit -framework Foundation -framework CoreGraphics -framework UserNotifications -framework WebKit -lz \
+  -framework UIKit -framework Foundation -framework CoreGraphics -framework UserNotifications -framework WebKit -framework UniformTypeIdentifiers -lz \
   "$HERE/EncoreLite.m" "$HERE/DecryptDay.m" "$HERE/Install.m" -o "$APP/EncoreLite"
 python3 -I -c "import sys; from pathlib import Path; sys.path.insert(0,'scripts'); from apple_platform import target_platform; target_platform(Path('$APP/EncoreLite'), device=True)"
 
@@ -22,7 +22,9 @@ for table in "$HERE"/*.lproj/Localizable.strings; do
 done
 for f in AppIcon60x60@2x AppIcon60x60@3x mark@2x mark@3x; do cp "$HERE/icons/$f.png" "$APP/$f.png"; done
 
-ldid -Cadhoc -S"$HERE/entitlements.plist" "$APP/EncoreLite" 2>/dev/null \
-  || ldid -S"$HERE/entitlements.plist" "$APP/EncoreLite"
+# The same name as in Info.plist: iOS gives the process the folder of this one, and puts files that are opened with the app in the folder of that one.
+ID=$(plutil -extract CFBundleIdentifier raw "$HERE/Info.plist")
+ldid -Cadhoc "-I$ID" -S"$HERE/entitlements.plist" "$APP/EncoreLite" 2>/dev/null \
+  || ldid "-I$ID" -S"$HERE/entitlements.plist" "$APP/EncoreLite"
 echo "built $APP"
 ls -la "$APP"

@@ -194,6 +194,16 @@ struct EncorePixels {
         CGContext(data: buffer.contents(), width: width, height: height, bitsPerComponent: 8, bytesPerRow: row, space: Self.space,
                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     }
+    /// Whether anything was drawn (issue 92). All of it is looked at: a line of text can miss every point of a grid. That ends at the first
+    /// pixel that is not clear, so only an empty picture is read to its end.
+    var isEmpty: Bool {
+        let base = buffer.contents()
+        for y in 0..<height {
+            let line = base + y * row
+            if line.load(as: UInt32.self) != 0 || memcmp(line, line + 4, (width - 1) * 4) != 0 { return false }
+        }
+        return true
+    }
 }
 
 /// A picture of a view, or of as much of the space around it as the view draws in. It has a clear pixel on every side, so that
@@ -514,6 +524,7 @@ private struct EncoreStillEffect<Content: View>: View {
     @Environment(\.self) private var environment
     var body: some View {
         if let shot = EncoreSnapshot<Content>().take(content, environment, size, scale),
+           !shot.pixels.isEmpty,
            let made = EncoreShaderPass(shader: shader, bounds: CGRect(origin: .zero, size: size), scale: scale, reach: reach, traits: .init(userInterfaceStyle: environment.colorScheme == .dark ? .dark : .light), shot: shot).still(kind) {
             Image(decorative: made, scale: scale).frame(width: size.width, height: size.height)
         } else { content }
@@ -536,6 +547,12 @@ private struct EncoreShaderSurface<Content: View>: UIViewRepresentable {
         view.paint = { [content, shader, kind, reach, environment] view, size, scale in
             guard let program = EncoreShaders.shared.program(shader, kind, ready: { [weak view] in view?.setNeedsLayout() }),
                   let shot = snapshot.take(content, environment, size, scale, seen.marker, view) else { return nil }
+            let isEmpty = shot.pixels.isEmpty               // SwiftUI could not draw the view into a picture: show the view itself
+            view.alpha = isEmpty ? 0 : 1                    // and not what was painted before
+            guard !isEmpty else {
+                if seen.isSeen { DispatchQueue.main.async { seen.isSeen = false } }
+                return nil
+            }
             let bounds = CGRect(origin: .zero, size: size)
             return (program, EncoreShaderPass(shader: shader, bounds: encoreRunsUnderBars(Content.self) ? shot.region : bounds, scale: scale, reach: reach, traits: view.traitCollection, shot: shot))
         }

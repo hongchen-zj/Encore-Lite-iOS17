@@ -23,6 +23,30 @@ public struct SafeAreaPaddingModifier: ViewModifier {
     }
 }
 
+/// A view with a modifier around it, and which one.
+private protocol EncoreModified {
+    static var inner: Any.Type { get }
+    static var modifier: Any.Type { get }
+}
+extension ModifiedContent: EncoreModified {
+    fileprivate static var inner: Any.Type { Content.self }
+    fileprivate static var modifier: Any.Type { Modifier.self }
+}
+
+/// Whether contentMargins is applied outside of a fixed frame, a scale effect or a mask (issue 95). `_safeAreaInsets` does not reach the scroll
+/// view in there: it makes the frame larger and moves everything. Only the modifiers around the view are looked at. The name of
+/// the whole type has those of everything in the scroll view too, and hardly any list is without a fixed frame somewhere.
+func encoreShouldSuppressContentMargins(_ type: Any.Type) -> Bool {
+    var type = type
+    while let view = type as? EncoreModified.Type {
+        // "_FrameLayout" is not part of "_FlexFrameLayout".
+        let name = String(describing: view.modifier)
+        if name.hasPrefix("_FrameLayout") || name.hasPrefix("_ScaleEffect") || name.hasPrefix("_MaskEffect") { return true }
+        type = view.inner
+    }
+    return false
+}
+
 // iOS 16 uses NavigationBarItem.TitleDisplayMode for the inline title.
 public struct ToolbarTitleDisplayMode {
     var isLarge = false
@@ -300,12 +324,14 @@ public struct ScrollAnchorRole: Hashable, Sendable {
 extension View {
     @_silgen_name("$s7SwiftUI4ViewPAAE14contentMargins__3forQrAA4EdgeO3SetV_12CoreGraphics7CGFloatVSgAA22ContentMarginPlacementVtF")
     public func encoreMargin(_ edges: Edge.Set, _ length: CGFloat?, for placement: ContentMarginPlacement) -> some View {
-        modifier(SafeAreaPaddingModifier(edges: placement.indicatorsOnly ? [] : edges, insets: length.map { EdgeInsets(top: $0, leading: $0, bottom: $0, trailing: $0) }))
+        let active: Edge.Set = (placement.indicatorsOnly || encoreShouldSuppressContentMargins(Self.self)) ? [] : edges
+        return modifier(SafeAreaPaddingModifier(edges: active, insets: length.map { EdgeInsets(top: $0, leading: $0, bottom: $0, trailing: $0) }))
     }
 
     @_silgen_name("$s7SwiftUI4ViewPAAE14contentMargins__3forQrAA4EdgeO3SetV_AA0G6InsetsVAA22ContentMarginPlacementVtF")
     public func encoreInsets(_ edges: Edge.Set, _ insets: EdgeInsets, for placement: ContentMarginPlacement) -> some View {
-        modifier(SafeAreaPaddingModifier(edges: placement.indicatorsOnly ? [] : edges, insets: insets))
+        let active: Edge.Set = (placement.indicatorsOnly || encoreShouldSuppressContentMargins(Self.self)) ? [] : edges
+        return modifier(SafeAreaPaddingModifier(edges: active, insets: insets))
     }
 
     @_silgen_name("$s7SwiftUI4ViewPAAE19defaultScrollAnchor_3forQrAA9UnitPointVSg_AA0eF4RoleVtF")

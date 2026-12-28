@@ -389,6 +389,14 @@ RENAMED_IMPORTS = {
 PERCEPTION = {'Perception', 'PerceptionCore'}
 
 
+SECTION_CREATE = '_$s7SwiftUI7SectionV6create10isExpanded7content6header6footerACyxq_q0_GAA7BindingVySbGSg_q_xq0_tFZ'
+
+
+def contains_introspect(data):
+    """Whether SwiftUIIntrospect is linked into this program, or it is that framework."""
+    return b'\0SwiftUIIntrospect\0' in data and b'\0PlatformViewVersion\0' in data
+
+
 def contains_perception(data):
     """Whether swift-perception is linked into this program. A renamed copy of it (PSPDFKit) asks consistently and is left alone."""
     return b'\0_PerceptionRegistrar\0' in data and b'\0PerceptionCore\0' in data
@@ -577,6 +585,8 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
             start = off + struct.unpack_from('<I', original, off + 8)[0]
             own_name = macho.lib_leaf(original[start:original.index(b'\0', start)].decode('utf-8', 'replace'))
         off += cmdsize
+    # SwiftUI's own code for a Section, compiled into this program, asks for the version too (Availability.c).
+    makes_sections = any(e['name'] == SECTION_CREATE for e in entries)
     # Imports the compat library wraps under a shorter name of its own: rename in place, then bind it there.
     for ent in entries:
         replacement = RENAMED_IMPORTS.get(ent['name']) if ent['fmt'] != 4 else None
@@ -584,7 +594,7 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         # newer SwiftUI that does not exist, while a widget's fallback loses the margins and background iOS 17 gave it.
         if ent['name'] == '__availability_version_check' and compat_path.endswith('/EncoreApps16.dylib') and not widget:
             replacement = '_encore_observation_check' if own_name in PERCEPTION else \
-                '_encore_perception_check' if contains_perception(original) else None
+                '_encore_perception_check' if makes_sections or contains_perception(original) or contains_introspect(original) else None
         if replacement and replacement in exports:
             start = ent['name_offset']
             data[start:start + len(ent['name'])] = replacement.encode().ljust(len(ent['name']), b'\0')

@@ -201,6 +201,17 @@ static void hookStore(void) {
             return ((id (*)(id, SEL, id))old)(self, s, withStoreVersion(request));
         });
     }
+    // What appstored puts in a request besides the User-Agent (X-MMe-Client-Info and others) is built from AMSDevice's
+    // system version and build. Give it the same newer version, or the purchase still says 17.2.
+    Class device = object_getClass(objc_getClass("AMSDevice"));
+    for (NSString *name in @[@"productVersion", @"buildVersion"]) {
+        SEL s = NSSelectorFromString(name); const BOOL isBuild = [name isEqual:@"buildVersion"];
+        __block IMP old = NULL;
+        old = hook(device, sel_getName(s), ^id(id self) {
+            NSString *newer = isBuild ? ((onIOS17() && !spoofFallback()) ? kSpoofBuild : kBuild) : pageVersion();
+            return newer ?: ((id (*)(id, SEL))old)(self, s);
+        });
+    }
 }
 
 // ------------------------------------------------------------------------------------------------- store pages
@@ -299,6 +310,18 @@ static void hookAppStoreVersion(void) {
     replaceVersion(process, @selector(operatingSystemVersionString), (IMP)storeOSVersionString);
     replaceVersion(process, @selector(isOperatingSystemAtLeastVersion:), (IMP)storeOSAtLeast);
     replaceVersion(objc_getClass("UIDevice"), sel_registerName("systemVersion"), (IMP)storeDeviceVersion);
+    // The App Store app builds catalog and purchase requests itself, with AMSURLRequestEncoder: its device fields come
+    // from AMSDevice too.
+    dlopen("/System/Library/PrivateFrameworks/AppleMediaServices.framework/AppleMediaServices", RTLD_LAZY);
+    Class device = object_getClass(objc_getClass("AMSDevice"));
+    for (NSString *name in @[@"productVersion", @"buildVersion"]) {
+        SEL s = NSSelectorFromString(name); const BOOL isBuild = [name isEqual:@"buildVersion"];
+        __block IMP old = NULL;
+        old = hook(device, sel_getName(s), ^id(id self) {
+            NSString *newer = isBuild ? ((onIOS17() && !spoofFallback()) ? kSpoofBuild : kBuild) : pageVersion();
+            return newer ?: ((id (*)(id, SEL))old)(self, s);
+        });
+    }
 }
 
 static void hookTestFlight(void) {

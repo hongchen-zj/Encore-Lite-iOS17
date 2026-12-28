@@ -281,6 +281,11 @@ def main():
         import build_missing
         taken = {s for p in objects.values() for s in defined_names(p)}
         merged = build_missing.without_duplicates([extra[k] for k in sorted(extra)], taken, OUT)
+        # A type iOS 17.0 has must not be given twice: such names (types of iOS 17 frameworks that the iOS 26 shims declare too) stay local.
+        already = sorted({s for p in merged for s in build_missing.defined(p) if s in have17})
+        if already:
+            print('ios26: %d names iOS 17.0 already has hidden' % len(already))
+            merged = build_missing.hide(merged, set(already), OUT)
         for k, path in zip(sorted(extra), merged): objects['ios26:' + k] = path
     defined = {s for p in objects.values() for s in defined_names(p)}
     system = have17 - set(FORCED)

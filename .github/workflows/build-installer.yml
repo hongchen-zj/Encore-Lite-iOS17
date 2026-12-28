@@ -1,0 +1,61 @@
+name: Build EncoreInstaller only (fast test)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: one26
+
+      - name: Tools (ldid)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          if [ "$(uname -m)" = "arm64" ]; then LDID=ldid_macosx_arm64; else LDID=ldid_macosx_x86_64; fi
+          curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/$LDID" -o "$HOME/.local/bin/ldid"
+          chmod +x "$HOME/.local/bin/ldid"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          NEWEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          [ -n "$NEWEST_XCODE" ] && sudo xcode-select -s "$NEWEST_XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Compile EncoreInstaller (arm64 + arm64e)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from apple_platform import target_platform
+
+          out = Path('out'); out.mkdir(exist_ok=True)
+          sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
+          FLAGS = ['-O2', '-Wall', '-Werror', '-Wno-missing-field-initializers', '-framework', 'Foundation', '-lz']
+          src = 'tweak/installer/EncoreInstaller.m'
+          extra = ['-dynamiclib', '-install_name', '/Library/MobileSubstrate/DynamicLibraries/EncoreInstaller.dylib']
+          parts = []
+          for arch, cpu in (('arm64', 'apple-a9'), ('arm64e', 'apple-a12')):
+              part = out / ('part.' + arch)
+              subprocess.run(['clang', '-target', arch + '-apple-ios16.0-macabi', '-isysroot', sdk, '-mcpu=' + cpu,
+                              '-fobjc-arc', src, *FLAGS, *extra, '-o', str(part)], check=True)
+              target_platform(part, device=True)
+              subprocess.run(['strip', '-x', str(part)], check=True)
+              parts.append(str(part))
+          subprocess.run(['lipo', '-create', *parts, '-output', 'out/EncoreInstaller.dylib'], check=True)
+          subprocess.run(['ldid', '-S', 'out/EncoreInstaller.dylib'], check=True)
+          os_stat = subprocess.run(['ls', '-l', 'out/EncoreInstaller.dylib'], capture_output=True, text=True)
+          print(os_stat.stdout)
+          PY
+
+      - name: Upload dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: encore-installer-dylib
+          path: out/EncoreInstaller.dylib
+          if-no-files-found: error

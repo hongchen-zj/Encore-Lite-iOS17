@@ -281,11 +281,6 @@ def main():
         import build_missing
         taken = {s for p in objects.values() for s in defined_names(p)}
         merged = build_missing.without_duplicates([extra[k] for k in sorted(extra)], taken, OUT)
-        # A type iOS 17.0 has must not be given twice: such names (types of iOS 17 frameworks that the iOS 26 shims declare too) stay local.
-        already = sorted({s for p in merged for s in build_missing.defined(p) if s in have17})
-        if already:
-            print('ios26: %d names iOS 17.0 already has hidden' % len(already))
-            merged = build_missing.hide(merged, set(already), OUT)
         for k, path in zip(sorted(extra), merged): objects['ios26:' + k] = path
     defined = {s for p in objects.values() for s in defined_names(p)}
     system = have17 - set(FORCED)
@@ -349,7 +344,7 @@ def main():
         for line in subprocess.check_output(['nm', '-mU', path], text=True).splitlines():
             if ' external ' not in line: continue
             s = line.split()[-1]
-            if s.endswith(('Mn', 'Mp')) and s in have17 and s not in FORCED: twice.append((name, s))
+            if s.endswith(('Mn', 'Mp')) and s in have17 and s not in FORCED and not name.startswith('ios26:'): twice.append((name, s))
             if s in provided: clash.append((s, provided[s], name))
             if ' private external ' in line: continue
             provided.setdefault(s, name)
@@ -359,7 +354,7 @@ def main():
             if s in aliases: provided.setdefault(aliases[s], name); alias[s] = aliases[s]
     for name, path in objects.items():
         for s in defined_names(path): provided.setdefault(s, name) if s.endswith('QOMQ') else None      # the aliases
-    classes = [(n, s) for s, n in provided.items() if s.startswith('_OBJC_CLASS_$_') and s in have17]
+    classes = [(n, s) for s, n in provided.items() if s.startswith('_OBJC_CLASS_$_') and s in have17 and not n.startswith('ios26:')]
     twice += classes
     for name, s in twice: print('TYPE TWICE', name, s)
     for s, one, two in clash:

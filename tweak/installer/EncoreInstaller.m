@@ -49,7 +49,10 @@ static BOOL thirdParty(id bundle) {
 static BOOL watchLayoutTest(id version) { return [[version description] isEqual:@"2.9.9"]; }
 
 static BOOL allow(BOOL answer, id bundle, id version, NSError *__autoreleasing *error) {
-    if (answer || watchLayoutTest(version) || !installs() || !thirdParty(bundle)) return answer;
+    // Apple's own apps were left alone; an iPhone can then not install e.g. the Apple Store app from the App Store
+    // while it is offered for a newer iOS than this one. Allow them too (they are signed by Apple anyway).
+    (void)thirdParty;
+    if (answer || watchLayoutTest(version) || !installs()) return answer;
     if (error) *error = nil;
     return YES;
 }

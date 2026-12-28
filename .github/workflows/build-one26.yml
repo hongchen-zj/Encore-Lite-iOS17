@@ -10,8 +10,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: one26
 
       - name: Install tools (ldid, ipsw, numpy, opus)
         run: |

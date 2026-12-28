@@ -44,10 +44,10 @@ static void handler(int sig, siginfo_t *info, void *ctx) {
     addline(line);
     snprintf(line, sizeof line, "%s", a); addline(line);
     snprintf(line, sizeof line, "%s", b); addline(line);
-    snprintf(line, sizeof line, "sp=%p fp=%p x0=%llx x1=%llx x2=%llx x3=%llx x8=%llx x16=%llx x20=%llx x29=%llx",
+    snprintf(line, sizeof line, "sp=%p fp=%p x0=%llx x1=%llx x2=%llx x3=%llx x8=%llx x16=%llx x20=%llx",
              (void *)(uintptr_t)sp, (void *)(uintptr_t)fp,
              uc->uc_mcontext->__ss.__x[0], uc->uc_mcontext->__ss.__x[1], uc->uc_mcontext->__ss.__x[2], uc->uc_mcontext->__ss.__x[3],
-             uc->uc_mcontext->__ss.__x[8], uc->uc_mcontext->__ss.__x[16], uc->uc_mcontext->__ss.__x[20], uc->uc_mcontext->__ss.__x[29]);
+             uc->uc_mcontext->__ss.__x[8], uc->uc_mcontext->__ss.__x[16], uc->uc_mcontext->__ss.__x[20]);
     addline(line);
     _exit(1);
 }

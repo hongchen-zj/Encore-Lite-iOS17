@@ -76,18 +76,25 @@ static int decrypt_program(const char *src, const char *dst, const char *part, v
     struct stat st;
     program_t p;
     if (in < 0 || fstat(in, &st) != 0 || !read_program(in, &p)) return FAIL_OPEN;
-    if ((p.cryptoff & (PAGE - 1)) || (off_t)p.cryptoff + p.cryptsize > st.st_size) return FAIL_LAYOUT;
+    if ((off_t)p.cryptoff + p.cryptsize > st.st_size) return FAIL_LAYOUT;
+    // Apple's own binaries (the Apple Store app) can have a cryptoff that is only 4K-aligned. mmap() needs a page-aligned
+    // file offset, so map the 16K page the range starts in and skip what lies before the range. The kernel is asked to
+    // decrypt the whole mapped page (its length is rounded up to a page, as it always was), the bytes before cryptoff
+    // are simply not copied into the result.
+    const off_t base = (off_t)p.cryptoff & ~(off_t)(PAGE - 1);
+    const size_t delta = (size_t)((off_t)p.cryptoff - base);
+    const size_t span = (delta + p.cryptsize + PAGE - 1) & ~(size_t)(PAGE - 1);
 
     fsignatures_t signature = { .fs_file_start = 0, .fs_blob_start = (void *)(uintptr_t)p.signature, .fs_blob_size = p.signature_size };
     if (fcntl(in, F_ADDFILESIGS_RETURN, &signature) == -1) { *error = errno; return FAIL_SIGNATURE; }
-    char *plain = mmap(NULL, p.cryptsize, PROT_READ | PROT_EXEC, MAP_PRIVATE, in, p.cryptoff);
+    char *plain = mmap(NULL, span, PROT_READ | PROT_EXEC, MAP_PRIVATE, in, base);
     if (plain == MAP_FAILED) {
         // Refused on some phones with RootHide (issue 9). The kernel wants the pages executable, but not from the start.
         *error = errno;
-        plain = mmap(NULL, p.cryptsize, PROT_READ, MAP_PRIVATE, in, p.cryptoff);
-        if (plain == MAP_FAILED || mprotect(plain, p.cryptsize, PROT_READ | PROT_EXEC) != 0) return FAIL_MAP;
+        plain = mmap(NULL, span, PROT_READ, MAP_PRIVATE, in, base);
+        if (plain == MAP_FAILED || mprotect(plain, span, PROT_READ | PROT_EXEC) != 0) return FAIL_MAP;
     }
-    if (mremap_encrypted(plain, p.cryptsize, p.cryptid, (uint32_t)p.header.cputype, (uint32_t)p.header.cpusubtype) != 0) { *error = errno; return FAIL_REMAP; }
+    if (mremap_encrypted(plain, span, p.cryptid, (uint32_t)p.header.cputype, (uint32_t)p.header.cpusubtype) != 0) { *error = errno; return FAIL_REMAP; }
 
     char *buffer = malloc(CHUNK);
     int out = open(part, O_CREAT | O_TRUNC | O_WRONLY, 0755);
@@ -97,9 +104,9 @@ static int decrypt_program(const char *src, const char *dst, const char *part, v
         size_t n = p.cryptsize - at < CHUNK ? p.cryptsize - at : CHUNK;
         if (!changed) {         // what comes out must not be what is in the file
             if (pread(in, buffer, n, (off_t)(p.cryptoff + at)) != (ssize_t)n) return FAIL_WRITE;
-            changed = memcmp(buffer, plain + at, n) != 0;
+            changed = memcmp(buffer, plain + delta + at, n) != 0;
         }
-        if (fs_write_all(out, plain + at, n) != 0) return FAIL_WRITE;
+        if (fs_write_all(out, plain + delta + at, n) != 0) return FAIL_WRITE;
         at += n;
     }
     if (!changed) return FAIL_SAME;

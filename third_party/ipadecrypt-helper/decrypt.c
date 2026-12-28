@@ -170,17 +170,27 @@ int decrypt_bundle(const char *bundle_src, const char *bundle_dst,
                      "decrypted main %s (%s)", main_name,
                      human_bytes(sel.selected.crypt.cryptsize));
                 main_dumped = 1;
-            } else if (!via_ptrace) {
+            } else {
                 attrs_t a; attrs_init(&a);
                 attrs_str(&a, "name", main_name);
                 attrs_str(&a, "kind", "main");
                 attrs_str(&a, "reason", dump_reason(dr));
+                attrs_int(&a, "ptrace", via_ptrace);
                 emit(LOG_WARN, "image.failed", &a,
                      "failed to dump main %s (%s)", main_name, dump_reason(dr));
             }
         } else if (sr == 1) {
             main_dumped = 1; // nothing to do (cryptid already 0)
+        } else if (via_ptrace) {
+            attrs_t a; attrs_init(&a);
+            attrs_str(&a, "name", main_name);
+            attrs_int(&a, "slice", sr);
+            emit(LOG_WARN, "image.slice_failed", &a, "no matching slice for main %s (%d)", main_name, sr);
         }
+    } else if (via_ptrace) {
+        attrs_t a; attrs_init(&a);
+        attrs_str(&a, "name", main_name);
+        emit(LOG_WARN, "image.base_failed", &a, "no main executable base found in the target");
     }
 
     // ptrace path (appex, or SBS-rejected main): stop here. Main exec

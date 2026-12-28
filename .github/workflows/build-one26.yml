@@ -10,8 +10,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: one26
 
       - name: Install tools (ldid, ipsw, numpy, opus)
         run: |
@@ -57,17 +55,14 @@ jobs:
           )
           mkdir -p build/ios16-cache
           ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o build/ios16-cache
-          # tweak/build.py reads the default path build/ios16-cache/dyld_shared_cache_arm64 (arm64e, no subfolder): move and rename it there
-          D=$(dirname "$(find build/ios16-cache -name 'dyld_shared_cache_arm64e' | head -n 1)")
-          for f in "$D"/dyld_shared_cache_arm64e*; do b=${f##*/}; mv "$f" "build/ios16-cache/${b/dyld_shared_cache_arm64e/dyld_shared_cache_arm64}"; done
-          ls build/ios16-cache | head
+          find build/ios16-cache -maxdepth 3 -name 'dyld_shared_cache_arm64*' | head
 
       - name: EncoreApps16 (iOS 16 library, from source)
         run: |
           set -euo pipefail
           export ENCORE_OPUS_PREFIX="$HOME/.local/opus"
-          CACHE=build/ios16-cache/dyld_shared_cache_arm64
-          test -f "$CACHE"
+          CACHE=$(find build/ios16-cache -name 'dyld_shared_cache_arm64e' | head -n 1)
+          test -n "$CACHE"
           python3 scripts/build_lite.py --cache "$CACHE"
 
       - name: Companion libraries
@@ -78,8 +73,8 @@ jobs:
           python3 scripts/build_image_playground.py
           python3 scripts/build_contact_provider.py
           python3 scripts/build_widget_memory.py
-          bash shims/swift-darwin/build.sh build/sdk131/ios16_tbds
-          bash shims/swift-signal/build.sh build/sdk131/ios16_tbds
+          bash shims/swift-darwin/build.sh
+          bash shims/swift-signal/build.sh
           python3 scripts/build_uikit.py
           python3 scripts/build_sdk_catalog.py
 

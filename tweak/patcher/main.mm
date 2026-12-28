@@ -649,7 +649,7 @@ static std::vector<App> installedApps() {
             const uint32_t minimum = ELVersionNumber(a.minimum);
             a.major = minimum >> 16;
             a.needsNewer = minimum > host;
-            if (ELAppleIdentifier(a.identifier)) continue;      // not supported
+            if (ELAppleIdentifier(a.identifier) && !a.needsNewer) continue;      // Apple's own apps: only one that asks for a newer iOS (the Apple Store app)
             NSDictionary *record = a.identifier.length ? recordOf(a.identifier) : nil;
             a.waits = a.identifier.length && marked(a.identifier, path);
             a.decrypted = a.waits || ([record[@"decrypted"] boolValue] && [path isEqual:record[@"path"]] && [a.version isEqual:record[@"version"]]);

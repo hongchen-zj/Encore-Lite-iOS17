@@ -35,6 +35,8 @@ def exports(cache, path, seen=None):
 def wanted(path):
     if path.startswith('/usr/lib/swift/'):
         return True
+    if path.startswith('/usr/lib/') and path.endswith('.dylib') and path.count('/') == 3:
+        return True
     parts = path.split('/')
     return (path.startswith(('/System/Library/Frameworks/', '/System/Library/PrivateFrameworks/'))
             and len(parts) >= 3 and parts[-2] == parts[-1] + '.framework')

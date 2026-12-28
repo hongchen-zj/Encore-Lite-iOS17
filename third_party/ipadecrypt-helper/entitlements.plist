@@ -21,8 +21,11 @@
     <key>com.apple.private.security.no-container</key>
     <true/>
 
-    <!-- direct.c maps an app's programs as code -->
+    <!-- direct.c maps an app's programs as code. On iOS the kernel checks the private key below (platform binary may
+         otherwise only map other platform binaries, which an App Store app is not); macOS uses the one before it. -->
     <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+    <key>com.apple.private.skip-library-validation</key>
     <true/>
 
     <!-- SBSLaunchApplicationWithIdentifier -->

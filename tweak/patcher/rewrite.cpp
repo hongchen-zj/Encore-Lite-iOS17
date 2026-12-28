@@ -427,7 +427,11 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
     // Probe and catalog entries identify system providers by leaf. Never apply
     // them to a bundled framework that happens to share the same name.
     auto eligible = [&](const Import &e) {
-        return e.ordinal >= 1 && e.ordinal <= libs.size() && (isSystem(e.library) || e.library == S.compatPath);
+        if (e.ordinal < 1 || e.ordinal > libs.size()) return false;
+        if (isSystem(e.library) || e.library == S.compatPath) return true;
+        // Xcode links the Swift 6 runtime libraries through @rpath (libswiftCompatibilitySpan and the split overlays):
+        // the host has no such file, and without it every strong import is a missing symbol at launch (one26).
+        return starts(e.library, "@rpath/libswift") && kUnmapped.count(encore_library_leaf(e.library)) != 0;
     };
     auto inOverlay = [&](const std::string &leaf, const std::string &n) {
         if (known(found.overlay, leaf, n)) return true;

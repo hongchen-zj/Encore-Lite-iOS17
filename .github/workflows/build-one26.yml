@@ -1,0 +1,122 @@
+name: Build Encore Lite one26 (0.5.0 + iOS 26 extension, iOS 17)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: one26
+
+      - name: Install tools (ldid, ipsw, numpy, opus)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          if [ "$(uname -m)" = "arm64" ]; then LDID=ldid_macosx_arm64; else LDID=ldid_macosx_x86_64; fi
+          curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/$LDID" -o "$HOME/.local/bin/ldid"
+          chmod +x "$HOME/.local/bin/ldid"
+          curl -fsSL "https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_universal.tar.gz" | tar -xz -C "$HOME/.local/bin" ipsw
+          chmod +x "$HOME/.local/bin/ipsw"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          python3 -m pip install --break-system-packages --only-binary=:all: numpy
+          brew install opus || true
+          NEWEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          [ -n "$NEWEST_XCODE" ] && sudo xcode-select -s "$NEWEST_XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Swift sources
+        run: bash scripts/modern/swiftrt/fetch_sources.sh
+
+      - name: Opus 1.5.2 static library for arm64
+        run: |
+          set -euo pipefail
+          curl -fsSL https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz -o /tmp/opus.tgz
+          tar -xzf /tmp/opus.tgz -C /tmp
+          cmake -S /tmp/opus-1.5.2 -B /tmp/opus-build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_INSTALL_PREFIX="$HOME/.local/opus" \
+            -DOPUS_BUILD_SHARED_LIBRARY=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF -DOPUS_BUILD_FRAMEWORK=OFF
+          cmake --build /tmp/opus-build -j 4
+          cmake --install /tmp/opus-build
+          ls -la "$HOME/.local/opus/lib"
+
+      - name: iOS 16 dyld cache (iPhone14,2 16.6.1)
+        run: |
+          set -euo pipefail
+          URL=$(python3 - <<'PY'
+          import json, urllib.request
+          with urllib.request.urlopen("https://api.ipsw.me/v4/device/iPhone14,2?type=ipsw", timeout=60) as r:
+              data = json.load(r)
+          for fw in data["firmwares"]:
+              if fw.get("version") == "16.6.1":
+                  print(fw["url"]); break
+          PY
+          )
+          mkdir -p build/ios16-cache
+          ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o build/ios16-cache
+          find build/ios16-cache -maxdepth 3 -name 'dyld_shared_cache_arm64*' | head
+
+      - name: EncoreApps16 (iOS 16 library, from source)
+        run: |
+          set -euo pipefail
+          export ENCORE_OPUS_PREFIX="$HOME/.local/opus"
+          CACHE=$(find build/ios16-cache -name 'dyld_shared_cache_arm64e' | head -n 1)
+          test -n "$CACHE"
+          python3 scripts/build_lite.py --cache "$CACHE"
+
+      - name: Companion libraries
+        run: |
+          set -euo pipefail
+          python3 scripts/build_synchronization.py
+          python3 scripts/build_observation.py
+          python3 scripts/build_image_playground.py
+          python3 scripts/build_contact_provider.py
+          python3 scripts/build_widget_memory.py
+          bash shims/swift-darwin/build.sh build/sdk131/ios16_tbds
+          bash shims/swift-signal/build.sh build/sdk131/ios16_tbds
+          python3 scripts/build_uikit.py
+          python3 scripts/build_sdk_catalog.py
+
+      - name: iOS 17 shared caches and references (17.0, 17.1, 17.2, 17.3, 18.6)
+        run: |
+          set -euo pipefail
+          for V in 17.0 17.1 17.2 17.3 18.6; do
+            URL=$(python3 - "$V" <<'PY'
+          import json, sys, urllib.request
+          v = sys.argv[1]
+          with urllib.request.urlopen("https://api.ipsw.me/v4/device/iPhone15,2?type=ipsw", timeout=60) as r:
+              data = json.load(r)
+          for fw in data["firmwares"]:
+              if fw.get("version") == v:
+                  print(fw["url"]); break
+          PY
+            )
+            mkdir -p "build/ios17-cache/$V"
+            ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o "build/ios17-cache/$V"
+            CACHE=$(find "build/ios17-cache/$V" -name 'dyld_shared_cache_arm64e' | head -n 1)
+            python3 tweak/ios17/reference.py "$V" "$(dirname "$CACHE")"
+            rm -rf "build/ios17-cache/$V"
+          done
+
+      - name: Per-version libraries (17.0 - 17.3) with the iOS 26 extension
+        run: |
+          set -euo pipefail
+          for V in 17.0 17.1 17.2 17.3; do
+            python3 tweak/ios17/build_compat.py "$V"
+          done
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          python3 tweak/build.py
+          ls -lh build/tweak/*.deb
+
+      - name: Upload debs
+        uses: actions/upload-artifact@v4
+        with:
+          name: encore-lite-one26-debs
+          path: build/tweak/*.deb
+          if-no-files-found: error

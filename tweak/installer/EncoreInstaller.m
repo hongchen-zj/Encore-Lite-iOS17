@@ -240,7 +240,10 @@ static int forgetUpdates(const char *path) {
     return forgotten;                   // -1: it is not the one with the updates
 }
 static void forgetOldUpdates(void) {
-    NSString *const key = @"EncoreLiteListVersion", *now = storeVersion() ?: sRealVersion;
+    // one26: pageVersion is this fork's storeVersion; when the spoof is off, Apple is told the system's own version.
+    NSString *const key = @"EncoreLiteListVersion";
+    NSString *now = pageVersion() ?: [NSString stringWithFormat:@"%ld.%ld", (long)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                                                                           (long)NSProcessInfo.processInfo.operatingSystemVersion.minorVersion];
     @synchronized (key) {
         if (!now.length || [[NSUserDefaults.standardUserDefaults stringForKey:key] isEqual:now]) return;
         int forgotten = -1; char path[MAXPATHLEN];

@@ -43,6 +43,27 @@ def ipa(path, plist=None, binary=None, method=zipfile.ZIP_DEFLATED, extra=()):
         if binary is not None: z.writestr('Payload/App.app/App', binary)
 
 
+def extension(name, binary):
+    """An extension of Example.app with its Info.plist and its program."""
+    return [('Payload/App.app/PlugIns/%s.appex/Info.plist' % name, info(CFBundleIdentifier='org.example.app.' + name.lower(), CFBundleExecutable=name)),
+            ('Payload/App.app/PlugIns/%s.appex/%s' % (name, name), binary)]
+
+
+def framework(name, binary):
+    return [('Payload/App.app/Frameworks/%s.framework/Info.plist' % name, info(CFBundleIdentifier='org.example.' + name, CFBundleExecutable=name)),
+            ('Payload/App.app/Frameworks/%s.framework/%s' % (name, name), binary)]
+
+
+def universal(*programs):
+    """A FAT (universal) program with the given slices, all ARM64."""
+    start, archs, data = 0x1000, b'', b''
+    for i, one in enumerate(programs):
+        archs += struct.pack('>iIIII', 0x0100000C, i, start + len(data), len(one), 12)
+        data += one
+    header = struct.pack('>II', 0xCAFEBABE, len(programs)) + archs
+    return header + bytes(start - len(header)) + data
+
+
 def read(tool, files):
     out = subprocess.run([tool, *files], capture_output=True, text=True, timeout=60)
     assert not out.returncode, 'crashed: %s' % out.stderr[-400:]
@@ -65,11 +86,15 @@ def main():
             ('stored', dict(plist=info(), binary=program(0), method=zipfile.ZIP_STORED), good),
             ('never encrypted', dict(plist=info(), binary=program()), good),
             ('from the App Store', dict(plist=info(MinimumOSVersion='18.0'), binary=program(1), extra=store), {**good, 'minimum': '18.0', 'item': '123456789'}),
-            ('encrypted extension', dict(plist=info(), binary=program(0), extra=[('Payload/App.app/PlugIns/W.appex/W', program(1))]), 'import.nested'),
-            ('encrypted framework', dict(plist=info(), binary=program(0), extra=[('Payload/App.app/Frameworks/X.framework/X', program(1))]), 'import.nested'),
-            ('decrypted extension', dict(plist=info(), binary=program(0), extra=[('Payload/App.app/PlugIns/W.appex/W', program(0))]), good),
-            ('a plain file in an extension', dict(plist=info(), binary=program(0), extra=[('Payload/App.app/PlugIns/W.appex/readme', b'x' * 1024)]), good),
-            ('encrypted extension of an iOS 18 app', dict(plist=info(MinimumOSVersion='18.0'), binary=program(1), extra=[('Payload/App.app/PlugIns/W.appex/W', program(1))]), {**good, 'minimum': '18.0'}),
+            ('encrypted extension', dict(plist=info(), binary=program(0), extra=extension('W', program(1))), 'import.nested'),
+            ('encrypted framework', dict(plist=info(), binary=program(0), extra=framework('X', program(1))), 'import.nested'),
+            ('one of two extensions encrypted', dict(plist=info(), binary=program(0), extra=extension('W', program(0)) + extension('V', program(1))), 'import.nested'),
+            ('all extensions plain', dict(plist=info(), binary=program(0), extra=extension('W', program(0)) + extension('V', program(0))), good),
+            ('extension program damaged', dict(plist=info(), binary=program(0), extra=extension('W', b'#!/bin/sh\n' * 9)), 'import.program'),
+            ('encrypted universal extension', dict(plist=info(), binary=program(0), extra=extension('W', universal(program(1)))), 'import.nested'),
+            ('plain universal framework', dict(plist=info(), binary=program(0), extra=framework('X', universal(program(0)))), good),
+            ('a plain file in an extension', dict(plist=info(), binary=program(0), extra=extension('W', program(0)) + [('Payload/App.app/PlugIns/W.appex/readme', b'x' * 1024)]), good),
+            ('encrypted extension of an iOS 18 app', dict(plist=info(MinimumOSVersion='18.0'), binary=program(1), extra=extension('W', program(1))), {**good, 'minimum': '18.0'}),
             ('no name', dict(plist=info(CFBundleDisplayName=None), binary=program(0)), {**good, 'name': 'org.example.app'}),
             ('encrypted', dict(plist=info(), binary=program(1)), 'import.encrypted'),
             ("Apple's", dict(plist=info(CFBundleIdentifier='com.apple.Preferences'), binary=program(0)), 'import.apple'),

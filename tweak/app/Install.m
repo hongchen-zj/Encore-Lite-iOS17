@@ -91,8 +91,7 @@ static NSDictionary *infoOfIPA(NSString *ipa) {
 }
 
 // -1 if it is no program that iOS can run, or whether it is encrypted.
-static int encryptionOf(NSData *program) {
-    const uint8_t *p = program.bytes; const size_t n = program.length;
+static int encryptionFrom(const uint8_t *p, size_t n) {
     if (n < 32 || u32(p) != 0xFEEDFACF) return -1;
     for (size_t at = 32, i = 0; i < u32(p + 16) && at + 24 <= n; i++) {
         const uint32_t size = u32(p + at + 4);
@@ -101,6 +100,24 @@ static int encryptionOf(NSData *program) {
         at += size;
     }
     return 0;
+}
+static int encryptionOf(NSData *program) { return program ? encryptionFrom(program.bytes, program.length) : -1; }
+
+// Whether a program is encrypted, with the ARM64 part of a universal (FAT) one read where it begins in what was read of it.
+static int encryptionOfNested(NSData *program) {
+    const int thin = encryptionOf(program);
+    if (thin >= 0) return thin;
+    const uint8_t *p = program.bytes; const size_t n = program.length;
+    if (n < 8 || u32(p) != 0xBEBAFECA) return -1;                        // FAT_MAGIC, as a little-endian read sees it
+    const uint32_t count = __builtin_bswap32(u32(p + 4));
+    for (uint32_t i = 0; i < count && 8 + (size_t)i * 20 + 20 <= n; i++) {
+        const uint8_t *arch = p + 8 + i * 20;
+        if (__builtin_bswap32(u32(arch)) != 0x0100000C) continue;        // CPU_TYPE_ARM64
+        const uint32_t offset = __builtin_bswap32(u32(arch + 8));
+        if (offset >= n) return -1;
+        return encryptionFrom(p + offset, n - offset);
+    }
+    return -1;
 }
 
 // ---- installing --------------------------------------------------------------
@@ -124,18 +141,40 @@ static NSString *installedPath(NSString *identifier) {
     return nil;
 }
 
-// The first program besides the app's own one that is still encrypted: in a framework, an extension or an app inside it.
-// Only the files whose name has no extension are looked at, as a program's name is the name of the bundle it is in (X.framework/X).
-static NSString *encryptedNested(NSString *ipa) {
+// Whether a bundle inside the app has a program of its own: a framework, an extension or an app.
+static BOOL nestedBundle(NSString *name) {
+    NSString *kind = name.pathExtension;
+    return [kind isEqual:@"framework"] || [kind isEqual:@"appex"] || [kind isEqual:@"app"];
+}
+// The programs of the bundles inside the app, the way each bundle's Info.plist names them (CFBundleExecutable).
+static NSSet<NSString *> *nestedPrograms(NSString *ipa) {
+    NSMutableSet<NSString *> *paths = [NSMutableSet set];
+    entriesOf(ipa, ^BOOL(int fd, NSArray<NSString *> *path, const uint8_t *entry) {
+        if (path.count < 4 || ![path[0] isEqual:@"Payload"] || ![path[1].pathExtension isEqual:@"app"]) return NO;
+        if (![path.lastObject isEqual:@"Info.plist"] || !nestedBundle(path[path.count - 2])) return NO;
+        NSString *name = text(plist(entryData(fd, entry, 512 << 10))[@"CFBundleExecutable"]);
+        if (name.length && ![name containsString:@"/"] && ![name isEqual:@"."] && ![name isEqual:@".."]) {
+            NSMutableArray<NSString *> *at = [[path subarrayWithRange:NSMakeRange(0, path.count - 1)] mutableCopy];
+            [at addObject:name];
+            [paths addObject:[at componentsJoinedByString:@"/"]];
+        }
+        return NO;
+    });
+    return paths;
+}
+// The first program inside the app that is still encrypted (seen = 1) or that cannot be read as a program (seen = -1).
+static NSString *badNestedProgram(NSString *ipa, int *seen) {
+    NSSet<NSString *> *wanted = nestedPrograms(ipa);
+    if (!wanted.count) return nil;
     __block NSString *found = nil;
     entriesOf(ipa, ^BOOL(int fd, NSArray<NSString *> *path, const uint8_t *entry) {
         if (found) return YES;
-        if (path.count < 4 || ![path[0] isEqual:@"Payload"] || ![path[1].pathExtension isEqual:@"app"]) return NO;
-        NSString *name = path.lastObject, *bundle = path[path.count - 2];
-        NSString *kind = bundle.pathExtension;
-        if (name.pathExtension.length || !([kind isEqual:@"framework"] || [kind isEqual:@"appex"] || [kind isEqual:@"app"])) return NO;
-        if (encryptionOf(entryData(fd, entry, 512 << 10)) > 0) found = [path componentsJoinedByString:@"/"];
-        return found != nil;
+        if (path.count < 4 || ![wanted containsObject:[path componentsJoinedByString:@"/"]]) return NO;
+        const int state = encryptionOfNested(entryData(fd, entry, 4 << 20));
+        if (state == 0) return NO;
+        found = [path componentsJoinedByString:@"/"];
+        *seen = state;
+        return YES;
     });
     return found;
 }
@@ -158,8 +197,10 @@ NSDictionary<NSString *, NSString *> *EncoreReadIPA(NSString *ipa, NSString **er
     // An app for iOS 26 has to come decrypted as a whole: the system cannot open its encryption, wherever the program is
     // (docs/RUNTIME.md). The frameworks and the extensions have programs of their own.
     if (ELNeedsDecryptDay(minimum.UTF8String)) {
-        NSString *nested = encryptedNested(ipa);
-        if (nested) { *error = [NSString stringWithFormat:EL(@"import.nested"), nested, minimum]; return nil; }
+        int seen = 0;
+        NSString *nested = badNestedProgram(ipa, &seen);
+        if (nested && seen > 0) { *error = [NSString stringWithFormat:EL(@"import.nested"), nested, minimum]; return nil; }
+        if (nested) { *error = EL(@"import.program"); return nil; }           // what it names is missing or damaged
     }
     // encore-patch works on a copy while the installed app is there.
     NSNumber *room = [NSFileManager.defaultManager attributesOfFileSystemForPath:ipa.stringByDeletingLastPathComponent error:nil][NSFileSystemFreeSize];

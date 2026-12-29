@@ -29,6 +29,9 @@ jobs:
           [ -n "$NEWEST_XCODE" ] && sudo xcode-select -s "$NEWEST_XCODE/Contents/Developer"
           xcodebuild -version
 
+      - name: IPA import tests (Enc install/app/Install.m)
+        run: python3 tweak/tests/ipa_files.py
+
       - name: Swift sources
         run: bash scripts/modern/swiftrt/fetch_sources.sh
 

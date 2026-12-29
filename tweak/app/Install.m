@@ -124,6 +124,22 @@ static NSString *installedPath(NSString *identifier) {
     return nil;
 }
 
+// The first program besides the app's own one that is still encrypted: in a framework, an extension or an app inside it.
+// Only the files whose name has no extension are looked at, as a program's name is the name of the bundle it is in (X.framework/X).
+static NSString *encryptedNested(NSString *ipa) {
+    __block NSString *found = nil;
+    entriesOf(ipa, ^BOOL(int fd, NSArray<NSString *> *path, const uint8_t *entry) {
+        if (found) return YES;
+        if (path.count < 4 || ![path[0] isEqual:@"Payload"] || ![path[1].pathExtension isEqual:@"app"]) return NO;
+        NSString *name = path.lastObject, *bundle = path[path.count - 2];
+        NSString *kind = bundle.pathExtension;
+        if (name.pathExtension.length || !([kind isEqual:@"framework"] || [kind isEqual:@"appex"] || [kind isEqual:@"app"])) return NO;
+        if (encryptionOf(entryData(fd, entry, 512 << 10)) > 0) found = [path componentsJoinedByString:@"/"];
+        return found != nil;
+    });
+    return found;
+}
+
 NSDictionary<NSString *, NSString *> *EncoreReadIPA(NSString *ipa, NSString **error) {
     NSDictionary *info = infoOfIPA(ipa);
     NSString *identifier = text(info[@"CFBundleIdentifier"]), *program = text(info[@"CFBundleExecutable"]), *minimum = text(info[@"MinimumOSVersion"]) ?: @"";
@@ -139,6 +155,12 @@ NSDictionary<NSString *, NSString *> *EncoreReadIPA(NSString *ipa, NSString **er
     const int encrypted = encryptionOf(head);
     if (encrypted < 0) { *error = EL(@"import.program"); return nil; }
     if (encrypted && ELNeedsDecryptDay(minimum.UTF8String)) { *error = [NSString stringWithFormat:EL(@"import.encrypted"), minimum]; return nil; }
+    // An app for iOS 26 has to come decrypted as a whole: the system cannot open its encryption, wherever the program is
+    // (docs/RUNTIME.md). The frameworks and the extensions have programs of their own.
+    if (ELNeedsDecryptDay(minimum.UTF8String)) {
+        NSString *nested = encryptedNested(ipa);
+        if (nested) { *error = [NSString stringWithFormat:EL(@"import.nested"), nested, minimum]; return nil; }
+    }
     // encore-patch works on a copy while the installed app is there.
     NSNumber *room = [NSFileManager.defaultManager attributesOfFileSystemForPath:ipa.stringByDeletingLastPathComponent error:nil][NSFileSystemFreeSize];
     const uint64_t needed = size * 2 + (300ULL << 20);

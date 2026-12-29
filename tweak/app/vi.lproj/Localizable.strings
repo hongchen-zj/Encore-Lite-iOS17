@@ -181,6 +181,7 @@
 "import.apple" = "Encore Lite không cài ứng dụng của chính Apple.";
 "import.program" = "Tệp chạy của ứng dụng bị thiếu, bị hỏng hoặc dành cho iPhone quá cũ.";
 "import.encrypted" = "Tệp IPA này vẫn còn mã hoá. Ứng dụng cần iOS %@ và chỉ bản đã giải mã mới có thể vá cho iPhone này.";
+"import.nested" = "Một phần của tệp IPA này vẫn còn mã hoá: %@. Ứng dụng cần iOS %@ và chỉ bản đã giải mã hoàn toàn mới có thể vá cho iPhone này.";
 "import.space" = "Không đủ dung lượng trống. Cần %@.";
 "import.new" = "Cài %@?";
 "import.about" = "Phiên bản %@, dành cho iOS %@ trở lên. Ứng dụng sẽ được cài rồi vá cho iPhone này.";

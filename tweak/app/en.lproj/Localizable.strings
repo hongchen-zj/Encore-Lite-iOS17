@@ -181,6 +181,7 @@
 "import.apple" = "Encore Lite does not install Apple’s own apps.";
 "import.program" = "The app’s program is missing, damaged or made for a very old iPhone.";
 "import.encrypted" = "This IPA is still encrypted. It needs iOS %@, and only a decrypted copy can be patched for this iPhone.";
+"import.nested" = "Part of this IPA is still encrypted: %@. It needs iOS %@, and only a fully decrypted copy can be patched for this iPhone.";
 "import.space" = "There is not enough free space. This needs %@.";
 "import.new" = "Install %@?";
 "import.about" = "Version %@, made for iOS %@ or later. It is installed and then patched for this iPhone.";

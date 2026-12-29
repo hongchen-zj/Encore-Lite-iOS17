@@ -181,6 +181,7 @@
 "import.apple" = "Encore Lite 不安装 Apple 自带的 App。";
 "import.program" = "App 的主程序缺失、损坏，或仅适用于很旧的 iPhone。";
 "import.encrypted" = "此 IPA 仍处于加密状态。它需要 iOS %@，只有已解密的版本才能为此设备打补丁。";
+"import.nested" = "此 IPA 中还有未解密的文件（%@）。它需要 iOS %@，只有完全解密的版本才能为此设备打补丁。";
 "import.space" = "可用空间不足，需要 %@。";
 "import.new" = "要安装“%@”吗？";
 "import.about" = "版本 %@，适用于 iOS %@ 或更高版本。安装后会为此 iPhone 打补丁。";

@@ -11,7 +11,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: one26
+          ref: one26-official
 
       - name: Install tools (ldid, ipsw, numpy, opus)
         run: |

@@ -1,4 +1,4 @@
-// clang -fobjc-arc -Wall -Werror -framework Foundation tweak/tests/StoreVersion.m -o /tmp/version && /tmp/version
+// clang -fobjc-arc -Wall -Werror -framework Foundation -lsqlite3 tweak/tests/StoreVersion.m -o /tmp/version && /tmp/version
 // What Apple is asked for. On a Mac none of the switches' files exist: compatibility is on and decrypt.day off.
 #import "../installer/EncoreInstaller.m"
 #include <assert.h>

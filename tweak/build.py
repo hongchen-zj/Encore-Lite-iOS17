@@ -46,6 +46,10 @@ COMPAT = '/usr/lib/EncoreApps16.dylib'
 TWEAKS = 'Library/MobileSubstrate/DynamicLibraries/'
 
 
+def version():
+    return next(line.split()[1] for line in (HERE / 'package/control').read_text().splitlines() if line.startswith('Version: '))
+
+
 def run(*args):
     subprocess.run([str(a) for a in args], check=True)
 
@@ -242,7 +246,7 @@ def main():
                             entitlements=HERE / 'patcher/entitlements.plist'),
                 *(pool.submit(device, [HERE / folder / (name + '.m')], '%s/%s.dylib' % (architecture, name), '-dynamiclib', '-install_name',
                               '%s/%s%s.dylib' % (root, TWEAKS, name), *more, architectures=('arm64', 'arm64e'))
-                  for folder, name, more in (('installer', 'EncoreInstaller', ()), ('launch', 'EncoreLaunch', ()), ('cellular', 'EncoreCellular', ()), ('store', 'EncoreStore', (*UIKIT, '-framework', 'QuartzCore')))))
+                  for folder, name, more in (('installer', 'EncoreInstaller', ('-lsqlite3',)), ('launch', 'EncoreLaunch', ()), ('cellular', 'EncoreCellular', ()), ('store', 'EncoreStore', (*UIKIT, '-framework', 'QuartzCore', '-DENCORE_VERSION="%s"' % version())))))
         for one in hosts: one.result()
         for architecture, (patcher, installer, launch, cellular, store) in built.items():
             files = components(JAILBREAKS[architecture], patcher.result(), installer.result(), launch.result(), store.result(), cellular.result(), data)

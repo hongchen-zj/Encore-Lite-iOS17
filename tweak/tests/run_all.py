@@ -27,6 +27,7 @@ def main():
     jobs = [('localization', ['localization.py']), ('waiting', ['waiting.py']), ('instructions', ['instructions.py']), ('metallib', ['parity_metallib.py'])]
     jobs.append(('firmware', ['firmware.py']))
     jobs.append(('state', ['state.py']))
+    jobs.append(('update list', ['update_list.py']))
     jobs.append(('IPA files', ['ipa_files.py']))
     jobs.append(('iOS 17', ['system17.py']))
     jobs += [('classic ' + app, ['classic_fixups.py', str(HERE.parents[1] / 'local/rewrite' / app / 'decrypted')])

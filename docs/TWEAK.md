@@ -27,6 +27,8 @@ with a higher reported firmware version reach the check. On another iOS Sileo ma
 1. `EncoreInstaller` ([source](../tweak/installer/EncoreInstaller.m)) lets the App Store deliver, and the installer accept, apps
    whose minimum is iOS 17 or 18. It reports iOS 18.7 to the store, which then also offers newer versions of apps that
    run on iOS 16 without help. `/private/var/tmp/encore-installer.off` turns it off.
+   `appstored` keeps the updates it was offered and tells Apple they are installed, so Apple never takes one back. When the reported version has
+   changed, the hook deletes the ones that wait from its database before the next list is asked for, which `EncoreStore` does when the App Store opens.
    The same switch makes TestFlight report iOS 18.7 (22H20) for beta compatibility checks. On RootHide, enable
    tweak injection for TestFlight and reopen it after changing the switch. A beta may still need APIs missing on iOS 16.
 2. launchd starts `encore-patch auto` when the folder of installed apps changes. It takes apps that are as the App Store

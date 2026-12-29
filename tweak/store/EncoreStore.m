@@ -315,18 +315,35 @@ static void hookedLayout(UIView *self, SEL _cmd) {
 }
 
 // The App Store keeps the list of updates it was given. After App Store compatibility was turned off, that still had the versions for a newer
-// iOS, and offered them. Ask for a new list once after each change of the switch.
-static void reloadUpdates(void) {
-    NSString *const key = @"EncoreLiteCompatibility", *now = ELDecryptDay() == ELDecryptDayAll ? @"newest" : access(kSpoofOff.fileSystemRepresentation, F_OK) == 0 ? @"off" : @"on";
-    if ([[NSUserDefaults.standardUserDefaults stringForKey:key] isEqual:now]) return;
-    Class updates = objc_getClass("ASDUpdatesService"); SEL service = sel_registerName("defaultService"), reload = sel_registerName("reloadFromServer");
+// iOS, and offered them. Ask for a new list once after each change of the switch, and once after each update of Encore Lite: until 0.5.0 Apple
+// was told the wrong version here, and the list that came back stayed. Noted only when the list has come, so that a failure is tried again.
+#ifndef ENCORE_VERSION
+#define ENCORE_VERSION ""
+#endif
+static void reloadUpdates(void) {               // main thread
+    static NSString *asking;
+    NSString *const key = @"EncoreLiteCompatibility";
+    NSString *state = ELDecryptDay() == ELDecryptDayAll ? @"newest" : access(kSpoofOff.fileSystemRepresentation, F_OK) == 0 ? @"off" : @"on";
+    NSString *now = [state stringByAppendingString:@" " ENCORE_VERSION];
+    if ([asking isEqual:now] || [[NSUserDefaults.standardUserDefaults stringForKey:key] isEqual:now]) return;
+    Class updates = objc_getClass("ASDUpdatesService"); SEL service = sel_registerName("defaultService");
     if (![updates respondsToSelector:service]) return;
-    [NSUserDefaults.standardUserDefaults setObject:now forKey:key];
+    asking = now;
+    void (^end)(BOOL) = ^(BOOL came) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![asking isEqual:now]) return;          // the switch was changed meanwhile, and that is what counts
+            asking = nil;
+            if (came) [NSUserDefaults.standardUserDefaults setObject:now forKey:key];
+            os_log(OS_LOG_DEFAULT, "EncoreStore: compatibility is %{public}@, new list of updates: %d", now, came);
+        });
+    };
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         id shared = ((id (*)(id, SEL))objc_msgSend)(updates, service);
-        if (![shared respondsToSelector:reload]) return;
-        ((void (*)(id, SEL))objc_msgSend)(shared, reload);
-        os_log(OS_LOG_DEFAULT, "EncoreStore: compatibility is %{public}@, asked for a new list of updates", now);
+        SEL reload = sel_registerName("reloadFromServerWithCompletionBlock:"), plain = sel_registerName("reloadFromServer");
+        if ([shared respondsToSelector:reload])         // the error is only compared, never used as an object
+            ((void (*)(id, SEL, id))objc_msgSend)(shared, reload, ^(const void *result, const void *error) { end(error == NULL); });
+        else if ([shared respondsToSelector:plain]) { ((void (*)(id, SEL))objc_msgSend)(shared, plain); end(YES); }
+        else end(NO);
     });
 }
 

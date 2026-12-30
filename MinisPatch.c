@@ -17,7 +17,7 @@ extern void minis_tipview_impl(void) __asm__("_$s6TipKit0A4ViewV_11isPresented9a
 #define O_APPEND_ 0x8
 #define SLOT_OFFSET 0x1c470f8UL
 
-static char cbuf[8192];
+static char cbuf[32768];
 static int cpos;
 static void cputs(const char *s) { while (*s) { if (cpos < (int)sizeof(cbuf) - 2) cbuf[cpos++] = *s; s++; } }
 static void chex(unsigned long v) {
@@ -48,6 +48,17 @@ static void crash_handler(int sig, void *info, void *uc) {
     cpos = 0;
     cputs("CRASH sig="); chex((unsigned long)sig); cputs("\ninfo:\n"); chexdump((const unsigned char *)info, 64);
     cputs("uc:\n"); chexdump((const unsigned char *)uc, 400);
+    unsigned long mcp0 = *(unsigned long *)((char *)uc + 48);
+    if (mcp0) {
+        unsigned long pc0 = *(unsigned long *)(mcp0 + 16 + 0x100);
+        unsigned long bestb = 0; const char *bestn = "?";
+        unsigned int cc = _dyld_image_count();
+        for (unsigned int i = 0; i < cc; i++) {
+            unsigned long bb = (unsigned long)_dyld_get_image_header(i);
+            if (bb <= pc0 && bb > bestb) { bestb = bb; bestn = _dyld_get_image_name(i); }
+        }
+        cputs("pcimg "); chex(pc0); cputs(" "); cputs(bestn ? bestn : "?"); cputs(" +"); chex(pc0 - bestb); cputs("\n");
+    }
     // image list: "img <base> <name>"
     unsigned int cnt = _dyld_image_count();
     for (unsigned int i = 0; i < cnt && i < 600; i++) {

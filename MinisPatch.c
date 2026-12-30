@@ -86,6 +86,7 @@ static void crash_handler(int sig, void *info, void *uc) {
 
 __attribute__((constructor))
 static void minis_patch_got(void) {
+    { static int once = 0; if (!once) { once = 1; minis_metal_probe(); } }
     struct { void *h; unsigned int mask; int flags; } sa;
     sa.h = (void *)crash_handler; sa.mask = 0; sa.flags = 0x40;
     sigaction(11, &sa, 0); sigaction(10, &sa, 0); sigaction(4, &sa, 0); /* SIGTRAP left to system */

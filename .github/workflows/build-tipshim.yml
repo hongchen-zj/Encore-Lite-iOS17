@@ -1,0 +1,35 @@
+name: Build TipView shim
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: tipshim
+      - name: Select newest Xcode
+        run: |
+          NEWEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          [ -n "$NEWEST_XCODE" ] && sudo xcode-select -s "$NEWEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+      - name: Build shim
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p out
+          xcrun swiftc -target arm64e-apple-ios17.0 -sdk "$SDK" -parse-as-library -emit-library \
+            -module-name MinisTipShim -o out/minis_tip_shim.dylib TipShim.swift 2>&1 | tail -40
+          ls -la out
+          echo ---defined---
+          nm -gU out/minis_tip_shim.dylib | head -40
+          echo ---undef---
+          nm -u out/minis_tip_shim.dylib | grep -i -E 'TipKit|TipView|AnyTip' | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tipshim
+          path: out/

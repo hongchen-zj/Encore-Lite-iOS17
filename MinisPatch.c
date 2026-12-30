@@ -50,14 +50,28 @@ static void crash_handler(int sig, void *info, void *uc) {
     cputs("uc:\n"); chexdump((const unsigned char *)uc, 400);
     unsigned long mcp0 = *(unsigned long *)((char *)uc + 48);
     if (mcp0) {
-        unsigned long pc0 = *(unsigned long *)(mcp0 + 16 + 0x100);
-        unsigned long bestb = 0; const char *bestn = "?";
         unsigned int cc = _dyld_image_count();
+        unsigned long pc0 = *(unsigned long *)(mcp0 + 16 + 0x100);
+        unsigned long sp0 = *(unsigned long *)(mcp0 + 16 + 0xf8);
+        unsigned long fpp = *(unsigned long *)(mcp0 + 16 + 0xe8);
+        unsigned long bestb = 0; const char *bestn = "?";
         for (unsigned int i = 0; i < cc; i++) {
             unsigned long bb = (unsigned long)_dyld_get_image_header(i);
             if (bb <= pc0 && bb > bestb) { bestb = bb; bestn = _dyld_get_image_name(i); }
         }
         cputs("pcimg "); chex(pc0); cputs(" "); cputs(bestn ? bestn : "?"); cputs(" +"); chex(pc0 - bestb); cputs("\n");
+        for (int k = 0; k < 24 && fpp; k++) {
+            if (fpp < sp0 || fpp > sp0 + 0x40000 || (fpp & 7)) break;
+            unsigned long *fr = (unsigned long *)fpp;
+            unsigned long lr = fr[1];
+            unsigned long b2 = 0; const char *n2 = "?";
+            for (unsigned int i = 0; i < cc; i++) {
+                unsigned long bb = (unsigned long)_dyld_get_image_header(i);
+                if (bb <= lr && bb > b2) { b2 = bb; n2 = _dyld_get_image_name(i); }
+            }
+            cputs("fr "); chex(lr); cputs(" "); cputs(n2 ? n2 : "?"); cputs(" +"); chex(lr - b2); cputs("\n");
+            fpp = fr[0];
+        }
     }
     // image list: "img <base> <name>"
     unsigned int cnt = _dyld_image_count();
@@ -65,19 +79,6 @@ static void crash_handler(int sig, void *info, void *uc) {
         const char *nm = _dyld_get_image_name(i);
         const void *hb = _dyld_get_image_header(i);
         cputs("img "); chex((unsigned long)hb); cputs(" "); cputs(nm ? nm : "?"); cputs("\n");
-    }
-    // frame pointer walk: from fp in thread state (mcontext+16 + 29*8 + 8... compute: uc_mcontext)
-    // uc_mcontext is at uc offset 48
-    unsigned long mcp = *(unsigned long *)((char *)uc + 48);
-    if (mcp) {
-        // thread state: mcontext + 16 ; fp at +29*8, lr at +30*8
-        unsigned long fp = *(unsigned long *)(mcp + 16 + 29*8);
-        cputs("fpwalk:\n");
-        for (int k = 0; k < 32 && fp; k++) {
-            unsigned long *fr = (unsigned long *)fp;
-            cputs("  fp "); chex(fp); cputs(" lr "); chex(fr[1]); cputs("\n");
-            fp = fr[0];
-        }
     }
     write_out("/tmp/minis_crash.txt");
     _exit(139);

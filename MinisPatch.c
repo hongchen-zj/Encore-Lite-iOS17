@@ -1,4 +1,5 @@
 extern void minis_metal_probe(void);
+extern void minis_watchdog_start(void);
 // C part of the TipView shim: patch Leica LUX's weak-import GOT slot for the iOS 26
 // TipKit.TipView initializer to our Swift implementation, and record crashes.
 extern unsigned int _dyld_image_count(void);
@@ -88,6 +89,7 @@ static void crash_handler(int sig, void *info, void *uc) {
 __attribute__((constructor))
 static void minis_patch_got(void) {
     /* metal probe disabled after diagnostics */
+    minis_watchdog_start();
     struct { void *h; unsigned int mask; int flags; } sa;
     sa.h = (void *)crash_handler; sa.mask = 0; sa.flags = 0x40;
     sigaction(11, &sa, 0); sigaction(10, &sa, 0); sigaction(4, &sa, 0); /* SIGTRAP left to system */

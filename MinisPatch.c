@@ -87,7 +87,7 @@ static void crash_handler(int sig, void *info, void *uc) {
 
 __attribute__((constructor))
 static void minis_patch_got(void) {
-    { static int once = 0; if (!once) { once = 1; minis_metal_probe(); } }
+    /* metal probe disabled after diagnostics */
     struct { void *h; unsigned int mask; int flags; } sa;
     sa.h = (void *)crash_handler; sa.mask = 0; sa.flags = 0x40;
     sigaction(11, &sa, 0); sigaction(10, &sa, 0); sigaction(4, &sa, 0); /* SIGTRAP left to system */
@@ -116,3 +116,31 @@ static void minis_patch_got(void) {
         break;
     }
 }
+
+extern char encore_async_fp_stub[] __asm__("_encore_async_fp_stub");
+
+// EncoreApps16's Observation shim witness thunk calls AsyncIteratorProtocol.next() (typed throws)
+// through a weak async function pointer at DATA_CONST 0x2cddd0, which is NULL on iOS 17.
+// Point it at Encore's own async stand-in so next() completes with nil instead of crashing.
+static void minis_patch_encore_async_slot(void) {
+    unsigned int n = _dyld_image_count();
+    for (unsigned int i = 0; i < n; i++) {
+        const char *nm = _dyld_get_image_name(i);
+        if (!nm) continue;
+        const char *needle = "/EncoreApps16.dylib";
+        size_t len = 0; while (nm[len]) len++;
+        size_t nl = 0; while (needle[nl]) nl++;
+        if (len < nl) continue;
+        if (0 != __builtin_memcmp(nm + len - nl, needle, nl)) continue;
+        char *base = (char *)_dyld_get_image_header(i);
+        unsigned long *slot = (unsigned long *)(base + 0x2cddd0);
+        unsigned long page = ((unsigned long)slot) & ~0x3fffUL;
+        mprotect((void *)page, 0x4000, 1 | 2);
+        if (*slot == 0) *slot = (unsigned long)encore_async_fp_stub;
+        mprotect((void *)page, 0x4000, 1);
+        break;
+    }
+}
+
+__attribute__((constructor))
+static void minis_patch_encore_ctor(void) { minis_patch_encore_async_slot(); }

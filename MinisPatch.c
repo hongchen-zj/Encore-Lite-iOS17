@@ -1,0 +1,84 @@
+// C part of the TipView shim: patch Leica LUX's weak-import GOT slot for the iOS 26
+// TipKit.TipView initializer to our Swift implementation, and record crashes.
+extern unsigned int _dyld_image_count(void);
+extern const void *_dyld_get_image_header(unsigned int i);
+extern const char *_dyld_get_image_name(unsigned int i);
+extern int mprotect(void *addr, unsigned long len, int prot);
+extern char *getenv(const char *);
+extern int open(const char *path, int oflag, ...);
+extern long write(int fd, const void *buf, unsigned long n);
+extern int close(int fd);
+extern int sigaction(int sig, const void *act, void *oact);
+extern void _exit(int status);
+extern void minis_tipview_impl(void) __asm__("_$s6TipKit0A4ViewV_11isPresented9arrowEdge6actionACyAA03AnyA0VGAA0A0_pSg_7SwiftUI7BindingVySbGSgAL0G0OSgyAA4TipsO6ActionVctcAHRszrlufC");
+
+#define O_WRONLY_ 0x1
+#define O_CREAT_  0x200
+#define O_APPEND_ 0x8
+#define SLOT_OFFSET 0x1c470f8UL
+
+static char cbuf[8192];
+static int cpos;
+static void cputs(const char *s) { while (*s) { if (cpos < (int)sizeof(cbuf) - 2) cbuf[cpos++] = *s; s++; } }
+static void chex(unsigned long v) {
+    char t[19]; t[0]='0'; t[1]='x';
+    for (int i = 0; i < 16; i++) t[2+i] = "0123456789abcdef"[(v >> (60 - 4*i)) & 15];
+    t[18] = 0; cputs(t);
+}
+static void chexdump(const unsigned char *p, int n) {
+    for (int i = 0; i < n; i += 16) {
+        cputs("  "); chex((unsigned long)(p + i)); cputs(":");
+        for (int j = 0; j < 16 && i + j < n; j++) {
+            if (cpos < (int)sizeof(cbuf) - 4) { cbuf[cpos++] = ' '; cbuf[cpos++] = "0123456789abcdef"[p[i+j] >> 4]; cbuf[cpos++] = "0123456789abcdef"[p[i+j] & 15]; }
+        }
+        if (cpos < (int)sizeof(cbuf) - 2) cbuf[cpos++] = '\n';
+    }
+}
+static void write_out(const char *name) {
+    const char *home = getenv("HOME");
+    if (!home) return;
+    char path[512]; int n = 0;
+    for (const char *p = home; *p && n < 400; p++) path[n++] = *p;
+    for (const char *p = name; *p && n < 500; p++) path[n++] = *p;
+    path[n] = 0;
+    int fd = open(path, O_WRONLY_ | O_CREAT_ | O_APPEND_, 0644);
+    if (fd >= 0) { write(fd, cbuf, cpos); close(fd); }
+}
+static void crash_handler(int sig, void *info, void *uc) {
+    cpos = 0;
+    cputs("CRASH sig="); chex((unsigned long)sig); cputs("\ninfo:\n"); chexdump((const unsigned char *)info, 64);
+    cputs("uc:\n"); chexdump((const unsigned char *)uc, 400);
+    write_out("/tmp/minis_crash.txt");
+    _exit(139);
+}
+
+__attribute__((constructor))
+static void minis_patch_got(void) {
+    struct { void *h; unsigned int mask; int flags; } sa;
+    sa.h = (void *)crash_handler; sa.mask = 0; sa.flags = 0x40;
+    sigaction(11, &sa, 0); sigaction(10, &sa, 0); sigaction(4, &sa, 0); sigaction(5, &sa, 0);
+
+    unsigned int n = _dyld_image_count();
+    for (unsigned int i = 0; i < n; i++) {
+        const char *nm = _dyld_get_image_name(i);
+        if (!nm) continue;
+        int match = 0;
+        const char *needle = "Leica LUX.app/Leica LUX";
+        for (const char *p = nm; *p; p++) {
+            const char *q = p; const char *r = needle;
+            while (*r && *q == *r) { q++; r++; }
+            if (*r == 0) { match = 1; break; }
+        }
+        if (!match) continue;
+        char *base = (char *)_dyld_get_image_header(i);
+        unsigned long *slot = (unsigned long *)(base + SLOT_OFFSET);
+        unsigned long page = ((unsigned long)slot) & ~0x3fffUL;
+        mprotect((void *)page, 0x4000, 1 | 2);
+        int was = (*slot != 0);
+        *slot = (unsigned long)&minis_tipview_impl;
+        mprotect((void *)page, 0x4000, 1);
+        cpos = 0; cputs("GOT patched was_nonzero="); chex((unsigned long)was); cputs("\n");
+        write_out("/tmp/minis_patch.txt");
+        break;
+    }
+}

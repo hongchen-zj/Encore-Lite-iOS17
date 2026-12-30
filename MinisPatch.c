@@ -16,6 +16,12 @@ extern int sigaction(int sig, const void *act, void *oact);
 extern void _exit(int status);
 extern void minis_tipview_impl(void) __asm__("_$s6TipKit0A4ViewV_11isPresented9arrowEdge6actionACyAA03AnyA0VGAA0A0_pSg_7SwiftUI7BindingVySbGSgAL0G0OSgyAA4TipsO6ActionVctcAHRszrlufC");
 extern void *objc_getClass(const char *name);
+extern void *object_getClass(void *obj);
+extern void *class_getInstanceMethod(void *cls, void *sel);
+extern void *method_getImplementation(void *m);
+extern void *method_setImplementation(void *m, void *imp);
+extern void *sel_registerName(const char *name);
+extern const char *object_getClassName(void *obj);
 extern void *objc_getProtocol(const char *name);
 extern unsigned char class_addProtocol(void *cls, void *protocol);
 extern unsigned char class_conformsToProtocol(void *cls, void *protocol);
@@ -225,12 +231,50 @@ static void minis_fix_capture_event_interaction(void) {
     if (!proto) return;
     if (!class_conformsToProtocol(cls, proto)) class_addProtocol(cls, proto);
 }
+static void (*g_minis_addInteraction)(void *, void *, void *);
+static void minis_addlog(const char *line) {
+    const char *home = getenv("HOME"); if (!home) return;
+    char path[512]; int n = 0;
+    for (const char *p = home; *p && n < 420; p++) path[n++] = *p;
+    const char *suf = "/tmp/minis_addinteraction.txt";
+    for (const char *p = suf; *p && n < 500; p++) path[n++] = *p;
+    path[n] = 0;
+    int fd = open(path, O_WRONLY_ | O_CREAT_ | O_APPEND_, 0644);
+    if (fd >= 0) { write(fd, line, __builtin_strlen(line)); write(fd, "\n", 1); close(fd); }
+}
+// UIView.addInteraction: rejects a non-UIInteraction object on iOS 17.0/17.1 (Encore's fake class),
+// and nil too. Give the fake class the protocol; skip a nil interaction instead of throwing.
+static void minis_addInteraction_fixed(void *self, void *cmd, void *interaction) {
+    if (!interaction) { minis_addlog("nil interaction skipped"); return; }
+    void *cls = object_getClass(interaction);
+    void *proto = objc_getProtocol("UIInteraction");
+    const char *cn = object_getClassName(interaction);
+    char line[256]; int n = 0;
+    if (cn) { const char *pre = "interaction class "; while (*pre && n < 200) line[n++] = *pre++; while (*cn && n < 240) line[n++] = *cn++; }
+    line[n++] = ' '; line[n++] = (proto && class_conformsToProtocol(cls, proto)) ? '1' : '0'; line[n] = 0;
+    minis_addlog(line);
+    if (proto && cls && !class_conformsToProtocol(cls, proto)) class_addProtocol(cls, proto);
+    if (g_minis_addInteraction) g_minis_addInteraction(self, cmd, interaction);
+}
+static void minis_swizzle_addInteraction(void) {
+    if (g_minis_addInteraction) return;
+    void *cls = objc_getClass("UIView");
+    if (!cls) return;
+    void *m = class_getInstanceMethod(cls, sel_registerName("addInteraction:"));
+    if (!m) return;
+    void *orig = method_getImplementation(m);
+    if (!orig) return;
+    g_minis_addInteraction = (void (*)(void *, void *, void *))orig;
+    method_setImplementation(m, (void *)&minis_addInteraction_fixed);
+}
 static void minis_image_added_cb(const void *mh, long slide) {
     (void)mh; (void)slide;
     minis_fix_capture_event_interaction();
+    minis_swizzle_addInteraction();
 }
 __attribute__((constructor))
 static void minis_fix_capture_event_ctor(void) {
     minis_fix_capture_event_interaction();
+    minis_swizzle_addInteraction();
     _dyld_register_func_for_add_image(minis_image_added_cb);
 }

@@ -128,8 +128,8 @@ static void minis_patch_encore_async_slot(void) {
         const char *nm = _dyld_get_image_name(i);
         if (!nm) continue;
         const char *needle = "/EncoreApps16.dylib";
-        size_t len = 0; while (nm[len]) len++;
-        size_t nl = 0; while (needle[nl]) nl++;
+        unsigned long len = 0; while (nm[len]) len++;
+        unsigned long nl = 0; while (needle[nl]) nl++;
         if (len < nl) continue;
         if (0 != __builtin_memcmp(nm + len - nl, needle, nl)) continue;
         char *base = (char *)_dyld_get_image_header(i);

@@ -19,6 +19,7 @@ extern void minis_tipview_impl(void) __asm__("_$s6TipKit0A4ViewV_11isPresented9a
 unsigned int minis_dyld_image_count(void) { return _dyld_image_count(); }
 const char *minis_dyld_get_image_name(unsigned int i) { return _dyld_get_image_name(i); }
 const void *minis_dyld_get_image_header(unsigned int i) { return _dyld_get_image_header(i); }
+extern pthread_t pthread_main_thread_np(void);
 unsigned int minis_main_thread_port(void) { return pthread_mach_thread_np(pthread_main_thread_np()); }
 
 static thread_act_array_t g_tlist;

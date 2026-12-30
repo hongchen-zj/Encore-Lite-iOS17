@@ -143,8 +143,8 @@ static void minis_patch_got(void) {
     }
 }
 
-extern char encore_async_fp_stub[] __asm__("_encore_async_fp_stub");
-extern char encore_async_stub[] __asm__("_encore_async_stub");
+extern char minis_typed_next_fn[] __asm__("_$sScIsE4next7ElementQzSgyYa7FailureQzYKF");
+extern char minis_typed_next_tu[] __asm__("_$sScIsE4next7ElementQzSgyYa7FailureQzYKFTu");
 
 // EncoreApps16's Observation shim witness thunk calls AsyncIteratorProtocol.next() (typed throws)
 // through a weak async function pointer at DATA_CONST 0x2cddd0, which is NULL on iOS 17.
@@ -164,8 +164,8 @@ static void minis_patch_encore_async_slot(void) {
         unsigned long *fnslot = (unsigned long *)(base + 0x2cddc8);
         unsigned long page = ((unsigned long)slot) & ~0x3fffUL;
         mprotect((void *)page, 0x4000, 1 | 2);
-        if (*slot == 0) *slot = (unsigned long)encore_async_fp_stub;
-        if (*fnslot == 0) *fnslot = (unsigned long)encore_async_stub;
+        *slot = (unsigned long)&minis_typed_next_tu;
+        *fnslot = (unsigned long)&minis_typed_next_fn;
         mprotect((void *)page, 0x4000, 1);
         break;
     }

@@ -154,6 +154,40 @@ extern char minis_typed_next_tu[] __asm__("_$sScIsE4next7ElementQzSgyYa7FailureQ
 // EncoreApps16's Observation shim witness thunk calls AsyncIteratorProtocol.next() (typed throws)
 // through a weak async function pointer at DATA_CONST 0x2cddd0, which is NULL on iOS 17.
 // Point it at Encore's own async stand-in so next() completes with nil instead of crashing.
+// EncoreApps16 builds for each iOS 17.x, identified by LC_UUID, have the two GOT slots we patch
+// at different addresses. Unknown builds are left untouched.
+struct minis_encore_slots { unsigned char uuid[16]; unsigned long f_off, tu_off; };
+static const struct minis_encore_slots minis_encore_table[] = {
+    {{0x9e,0xb7,0x04,0x4f,0xe1,0xea,0x36,0xe6,0xa8,0x5d,0x21,0xd1,0x3c,0xa5,0xd5,0x9c}, 0x2ce1e0, 0x2ce1e8}, // 17.0
+    {{0x0b,0x34,0x85,0x55,0xdd,0x67,0x3f,0x30,0x8a,0xcf,0x48,0x97,0x7b,0x6e,0x72,0xbb}, 0x2cdeb8, 0x2cdec0}, // 17.1
+    {{0xea,0xdd,0x6a,0xf8,0xe1,0x8e,0x3e,0x87,0x81,0xec,0xa1,0x35,0x28,0x1f,0x43,0x72}, 0x2cddc8, 0x2cddd0}, // 17.2
+    {{0x3a,0x9b,0xb0,0xd7,0x1c,0x9d,0x32,0x8c,0xa7,0x3b,0xc7,0xef,0x8c,0x29,0x6f,0xb5}, 0x2cdda0, 0x2cdda8}, // 17.3
+};
+static int minis_encore_slot_offsets(const char *base, unsigned long *f_off, unsigned long *tu_off) {
+    const unsigned int *h = (const unsigned int *)base;
+    if (h[0] != 0xfeedfacfU) return 0;
+    unsigned int ncmds = h[4];
+    const char *p = base + 32;
+    for (unsigned int i = 0; i < ncmds; i++) {
+        unsigned int cmd = *(const unsigned int *)p;
+        unsigned int sz = *(const unsigned int *)(p + 4);
+        if (sz < 8) return 0;
+        if (cmd == 0x1b) {
+            const unsigned char *u = (const unsigned char *)(p + 8);
+            for (unsigned long k = 0; k < sizeof(minis_encore_table) / sizeof(minis_encore_table[0]); k++) {
+                if (0 == __builtin_memcmp(u, minis_encore_table[k].uuid, 16)) {
+                    *f_off = minis_encore_table[k].f_off;
+                    *tu_off = minis_encore_table[k].tu_off;
+                    return 1;
+                }
+            }
+            return 0;
+        }
+        p += sz;
+    }
+    return 0;
+}
+
 static void minis_patch_encore_async_slot(void) {
     unsigned int n = _dyld_image_count();
     for (unsigned int i = 0; i < n; i++) {
@@ -165,8 +199,10 @@ static void minis_patch_encore_async_slot(void) {
         if (len < nl) continue;
         if (0 != __builtin_memcmp(nm + len - nl, needle, nl)) continue;
         char *base = (char *)_dyld_get_image_header(i);
-        unsigned long *slot = (unsigned long *)(base + 0x2cddd0);
-        unsigned long *fnslot = (unsigned long *)(base + 0x2cddc8);
+        unsigned long f_off = 0, tu_off = 0;
+        if (!minis_encore_slot_offsets(base, &f_off, &tu_off)) continue;
+        unsigned long *slot = (unsigned long *)(base + tu_off);
+        unsigned long *fnslot = (unsigned long *)(base + f_off);
         unsigned long page = ((unsigned long)slot) & ~0x3fffUL;
         mprotect((void *)page, 0x4000, 1 | 2);
         *slot = (unsigned long)&minis_typed_next_tu;

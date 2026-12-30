@@ -1,3 +1,5 @@
+#include <mach/mach.h>
+#include <pthread.h>
 extern void minis_metal_probe(void);
 extern void minis_watchdog_start(void);
 // C part of the TipView shim: patch Leica LUX's weak-import GOT slot for the iOS 26
@@ -14,12 +16,26 @@ extern int sigaction(int sig, const void *act, void *oact);
 extern void _exit(int status);
 extern void minis_tipview_impl(void) __asm__("_$s6TipKit0A4ViewV_11isPresented9arrowEdge6actionACyAA03AnyA0VGAA0A0_pSg_7SwiftUI7BindingVySbGSgAL0G0OSgyAA4TipsO6ActionVctcAHRszrlufC");
 
-extern void *pthread_main_thread_np(void);
-extern unsigned int pthread_mach_thread_np(void *);
 unsigned int minis_dyld_image_count(void) { return _dyld_image_count(); }
 const char *minis_dyld_get_image_name(unsigned int i) { return _dyld_get_image_name(i); }
 const void *minis_dyld_get_image_header(unsigned int i) { return _dyld_get_image_header(i); }
 unsigned int minis_main_thread_port(void) { return pthread_mach_thread_np(pthread_main_thread_np()); }
+
+static thread_act_array_t g_tlist;
+static mach_msg_type_number_t g_tcount;
+void minis_task_threads_release(void) {
+    if (!g_tlist) return;
+    for (unsigned int i = 0; i < g_tcount; i++) mach_port_deallocate(mach_task_self(), g_tlist[i]);
+    if (g_tlist) vm_deallocate(mach_task_self(), (vm_address_t)g_tlist, g_tcount * sizeof(thread_t));
+    g_tlist = 0; g_tcount = 0;
+}
+int minis_task_threads(unsigned int *out, int cap) {
+    if (g_tlist) minis_task_threads_release();
+    if (task_threads(mach_task_self(), &g_tlist, &g_tcount) != KERN_SUCCESS) { g_tlist = 0; g_tcount = 0; return -1; }
+    int n = (int)g_tcount < cap ? (int)g_tcount : cap;
+    for (int i = 0; i < n; i++) out[i] = (unsigned int)g_tlist[i];
+    return n;
+}
 
 #define O_WRONLY_ 0x1
 #define O_CREAT_  0x200

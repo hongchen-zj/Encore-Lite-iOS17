@@ -14,6 +14,13 @@ extern int sigaction(int sig, const void *act, void *oact);
 extern void _exit(int status);
 extern void minis_tipview_impl(void) __asm__("_$s6TipKit0A4ViewV_11isPresented9arrowEdge6actionACyAA03AnyA0VGAA0A0_pSg_7SwiftUI7BindingVySbGSgAL0G0OSgyAA4TipsO6ActionVctcAHRszrlufC");
 
+extern void *pthread_main_thread_np(void);
+extern unsigned int pthread_mach_thread_np(void *);
+unsigned int minis_dyld_image_count(void) { return _dyld_image_count(); }
+const char *minis_dyld_get_image_name(unsigned int i) { return _dyld_get_image_name(i); }
+const void *minis_dyld_get_image_header(unsigned int i) { return _dyld_get_image_header(i); }
+unsigned int minis_main_thread_port(void) { return pthread_mach_thread_np(pthread_main_thread_np()); }
+
 #define O_WRONLY_ 0x1
 #define O_CREAT_  0x200
 #define O_APPEND_ 0x8

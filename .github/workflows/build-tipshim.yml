@@ -22,7 +22,7 @@ jobs:
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           mkdir -p out
           xcrun clang -target arm64e-apple-ios17.0 -O2 -c MinisPatch.c -o MinisPatch.o
-          xcrun swiftc -target arm64e-apple-ios17.0 -sdk "$SDK" -parse-as-library -emit-library -module-name MinisTipShim -o out/minis_tip_shim.dylib TipShim.swift MinisPatch.o 2>&1 | tail -20
+          xcrun swiftc -target arm64e-apple-ios17.0 -sdk "$SDK" -parse-as-library -emit-library -module-name MinisTipShim -o out/minis_tip_shim.dylib TipShim.swift MetalProbe.swift MinisPatch.o 2>&1 | tail -20
           xcrun clang -target arm64e-apple-ios17.0 -O2 -c MinisPatch2.c -o MinisPatch2.o
           xcrun swiftc -target arm64e-apple-ios17.0 -sdk "$SDK" -parse-as-library -emit-library -module-name TipKit -o out/minis_fake_tipkit.dylib FakeTipKit.swift MinisPatch2.o 2>&1 | tail -20
           ls -la out

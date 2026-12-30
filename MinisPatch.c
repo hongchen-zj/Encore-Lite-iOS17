@@ -1,3 +1,4 @@
+extern void minis_metal_probe(void);
 // C part of the TipView shim: patch Leica LUX's weak-import GOT slot for the iOS 26
 // TipKit.TipView initializer to our Swift implementation, and record crashes.
 extern unsigned int _dyld_image_count(void);

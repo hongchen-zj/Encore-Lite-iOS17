@@ -16,18 +16,18 @@ jobs:
           NEWEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
           [ -n "$NEWEST_XCODE" ] && sudo xcode-select -s "$NEWEST_XCODE/Contents/Developer"
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
-      - name: Build shim
+      - name: Build shims
         run: |
           set -euo pipefail
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           mkdir -p out
           xcrun clang -target arm64e-apple-ios17.0 -O2 -c MinisPatch.c -o MinisPatch.o
-          xcrun swiftc -target arm64e-apple-ios17.0 -sdk "$SDK" -parse-as-library -emit-library \
-            -module-name MinisTipShim -o out/minis_tip_shim.dylib TipShim.swift MinisPatch.o 2>&1 | tail -40
+          xcrun swiftc -target arm64e-apple-ios17.0 -sdk "$SDK" -parse-as-library -emit-library -module-name MinisTipShim -o out/minis_tip_shim.dylib TipShim.swift MinisPatch.o 2>&1 | tail -20
+          xcrun clang -target arm64e-apple-ios17.0 -O2 -c MinisPatch2.c -o MinisPatch2.o
+          xcrun swiftc -target arm64e-apple-ios17.0 -sdk "$SDK" -parse-as-library -emit-library -module-name TipKit -o out/minis_fake_tipkit.dylib FakeTipKit.swift MinisPatch2.o 2>&1 | tail -20
           ls -la out
-          echo ---defined---
-          nm -gU out/minis_tip_shim.dylib | head -60
+          echo ---fake-tipkit-exports---
+          nm -gU out/minis_fake_tipkit.dylib | grep -i -E 'popover|QOMQ' | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: tipshim

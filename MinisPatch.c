@@ -48,6 +48,26 @@ static void crash_handler(int sig, void *info, void *uc) {
     cpos = 0;
     cputs("CRASH sig="); chex((unsigned long)sig); cputs("\ninfo:\n"); chexdump((const unsigned char *)info, 64);
     cputs("uc:\n"); chexdump((const unsigned char *)uc, 400);
+    // image list: "img <base> <name>"
+    unsigned int cnt = _dyld_image_count();
+    for (unsigned int i = 0; i < cnt && i < 600; i++) {
+        const char *nm = _dyld_get_image_name(i);
+        const void *hb = _dyld_get_image_header(i);
+        cputs("img "); chex((unsigned long)hb); cputs(" "); cputs(nm ? nm : "?"); cputs("\n");
+    }
+    // frame pointer walk: from fp in thread state (mcontext+16 + 29*8 + 8... compute: uc_mcontext)
+    // uc_mcontext is at uc offset 48
+    unsigned long mcp = *(unsigned long *)((char *)uc + 48);
+    if (mcp) {
+        // thread state: mcontext + 16 ; fp at +29*8, lr at +30*8
+        unsigned long fp = *(unsigned long *)(mcp + 16 + 29*8);
+        cputs("fpwalk:\n");
+        for (int k = 0; k < 32 && fp; k++) {
+            unsigned long *fr = (unsigned long *)fp;
+            cputs("  fp "); chex(fp); cputs(" lr "); chex(fr[1]); cputs("\n");
+            fp = fr[0];
+        }
+    }
     write_out("/tmp/minis_crash.txt");
     _exit(139);
 }

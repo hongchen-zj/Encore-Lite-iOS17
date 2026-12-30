@@ -15,6 +15,11 @@ extern int close(int fd);
 extern int sigaction(int sig, const void *act, void *oact);
 extern void _exit(int status);
 extern void minis_tipview_impl(void) __asm__("_$s6TipKit0A4ViewV_11isPresented9arrowEdge6actionACyAA03AnyA0VGAA0A0_pSg_7SwiftUI7BindingVySbGSgAL0G0OSgyAA4TipsO6ActionVctcAHRszrlufC");
+extern void *objc_getClass(const char *name);
+extern void *objc_getProtocol(const char *name);
+extern unsigned char class_addProtocol(void *cls, void *protocol);
+extern unsigned char class_conformsToProtocol(void *cls, void *protocol);
+extern void _dyld_register_func_for_add_image(void (*func)(const void *mh, long slide));
 
 unsigned int minis_dyld_image_count(void) { return _dyld_image_count(); }
 const char *minis_dyld_get_image_name(unsigned int i) { return _dyld_get_image_name(i); }
@@ -173,3 +178,23 @@ static void minis_patch_encore_async_slot(void) {
 
 __attribute__((constructor))
 static void minis_patch_encore_ctor(void) { minis_patch_encore_async_slot(); }
+
+// iOS 17.0/17.1 have no AVCaptureEventInteraction; EncoreUIKit16's shim defines it as a plain
+// NSObject, and -[UIView addInteraction:] throws NSInvalidArgumentException ("not UIInteraction")
+// because the class does not conform to UIInteraction. Add the conformance at runtime.
+static void minis_fix_capture_event_interaction(void) {
+    void *cls = objc_getClass("AVCaptureEventInteraction");
+    if (!cls) return;
+    void *proto = objc_getProtocol("UIInteraction");
+    if (!proto) return;
+    if (!class_conformsToProtocol(cls, proto)) class_addProtocol(cls, proto);
+}
+static void minis_image_added_cb(const void *mh, long slide) {
+    (void)mh; (void)slide;
+    minis_fix_capture_event_interaction();
+}
+__attribute__((constructor))
+static void minis_fix_capture_event_ctor(void) {
+    minis_fix_capture_event_interaction();
+    _dyld_register_func_for_add_image(minis_image_added_cb);
+}

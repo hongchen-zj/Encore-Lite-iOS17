@@ -4,7 +4,7 @@ import SwiftUI
 import TipKit
 
 @MainActor
-@_silgen_name("_$s6TipKit0A4ViewV_11isPresented9arrowEdge6actionACyAA03AnyA0VGAA0A0_pSg_7SwiftUI7BindingVySbGSgAL0G0OSgyAA4TipsO6ActionVctcAHRszrlufC")
+@_silgen_name("$s6TipKit0A4ViewV_11isPresented9arrowEdge6actionACyAA03AnyA0VGAA0A0_pSg_7SwiftUI7BindingVySbGSgAL0G0OSgyAA4TipsO6ActionVctcAHRszrlufC")
 public func minis_TipView_init(
     _ tip: (any Tip)?,
     isPresented: Binding<Bool>?,

@@ -88,7 +88,7 @@ __attribute__((constructor))
 static void minis_patch_got(void) {
     struct { void *h; unsigned int mask; int flags; } sa;
     sa.h = (void *)crash_handler; sa.mask = 0; sa.flags = 0x40;
-    sigaction(11, &sa, 0); sigaction(10, &sa, 0); sigaction(4, &sa, 0); sigaction(5, &sa, 0);
+    sigaction(11, &sa, 0); sigaction(10, &sa, 0); sigaction(4, &sa, 0); /* SIGTRAP left to system */
 
     unsigned int n = _dyld_image_count();
     for (unsigned int i = 0; i < n; i++) {

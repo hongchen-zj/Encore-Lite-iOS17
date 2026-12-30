@@ -3,6 +3,11 @@ import Metal
 
 @_cdecl("minis_metal_probe")
 public func minis_metal_probe() {
+    // do not touch Metal during early dyld/constructor phase (deadlocks with UIScreen initialization)
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { minis_metal_probe_run() }
+}
+
+func minis_metal_probe_run() {
     var log = ""
     func add(_ s: String) { log += s + "\n" }
     let home = NSHomeDirectory()
